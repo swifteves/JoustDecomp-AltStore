@@ -11,6 +11,16 @@
       "category": "games",
       "versions": [
         {
+          "version": "0.1.5",
+          "buildVersion": "6",
+          "date": "2026-11-27",
+          "localizedDescription": "Replaces the icon-style controls with authentic plastic arcade pushbuttons and an illuminated 25-cent coin-return insert.",
+          "downloadURL": "https://github.com/swifteves/JoustDecomp-AltStore/releases/download/v0.1.5/Joust-Native-Port-0.1.5.ipa",
+          "size": 3018294,
+          "sha256": "29822e9fdcf3f4b53eae84db180026ce0f2f995cd61378e0dec9c2f15df30b18",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.1.4",
           "buildVersion": "5",
           "date": "2026-11-27",

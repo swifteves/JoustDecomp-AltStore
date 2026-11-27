@@ -22,9 +22,9 @@ None.
 - `Apps > bundleIdentifier`: matches the IPA and is unique within the source.
 - `Apps > name`, `developerName`, `localizedDescription`, `iconURL`, `versions`, and `appPermissions`: required fields are present with the documented types.
 - `Apps > category`: `games` is one of the live specification's allowed values.
-- `App Versions`: required `version`, `buildVersion`, `date`, `downloadURL`, and `size` fields are present with the documented types; the date is ISO 8601 and the version list is newest-first. Versions 0.1.1 through 0.1.4 also provide their verified SHA-256 digests.
+- `App Versions`: required `version`, `buildVersion`, `date`, `downloadURL`, and `size` fields are present with the documented types; the date is ISO 8601 and the version list is newest-first. Versions 0.1.1 through 0.1.5 also provide their verified SHA-256 digests.
 - `App Permissions > entitlements` and `privacy`: both required containers are present and match the IPA, which declares no additional entitlements or usage-description privacy keys.
-- `IPA packaging`: version 0.1.4 is a valid ZIP payload containing one arm64 app bundle; its ad-hoc code signature passes strict `codesign` verification and is ready for AltStore to replace.
+- `IPA packaging`: version 0.1.5 is a valid ZIP payload containing one arm64 app bundle; its ad-hoc code signature passes strict `codesign` verification and is ready for AltStore to replace.
 - Cross-field checks: no duplicate bundle identifiers, invalid screenshot shapes, invalid featured-app references, unknown keys, or null values are present.
 
 Status meanings: `0` = no errors; `1` = errors block deployment; `2` = the rule pack could not be produced.
