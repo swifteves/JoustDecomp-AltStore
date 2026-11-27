@@ -1,0 +1,29 @@
+{
+  "name": "Aberfeldy Studios",
+  "website": "https://www.aberfeldystudios.com",
+  "apps": [
+    {
+      "name": "Joust Native Port",
+      "bundleIdentifier": "com.aberfeldystudios.JoustDecomp",
+      "developerName": "Aberfeldy Studios",
+      "localizedDescription": "A native iOS source port of Joust. Import your own legally obtained solid-red MAME ROM set to play; no game ROMs are included.",
+      "iconURL": "https://raw.githubusercontent.com/swifteves/JoustDecomp-AltStore/main/assets/app-icon.png",
+      "category": "games",
+      "versions": [
+        {
+          "version": "0.1.0",
+          "buildVersion": "1",
+          "date": "2026-11-27",
+          "downloadURL": "https://github.com/swifteves/JoustDecomp-AltStore/releases/download/v0.1.0/Joust-Native-Port-0.1.0.ipa",
+          "size": 2985990,
+          "minOSVersion": "17.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {}
+      }
+    }
+  ],
+  "news": []
+}
