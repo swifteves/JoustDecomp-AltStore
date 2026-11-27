@@ -11,6 +11,16 @@
       "category": "games",
       "versions": [
         {
+          "version": "0.1.2",
+          "buildVersion": "3",
+          "date": "2026-11-27",
+          "localizedDescription": "Adds portrait orientation support on iPhone.",
+          "downloadURL": "https://github.com/swifteves/JoustDecomp-AltStore/releases/download/v0.1.2/Joust-Native-Port-0.1.2.ipa",
+          "size": 2989867,
+          "sha256": "940d095d3cd77cce949356fc9d76f2b66042f42ccd68c77d181db9d724471092",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.1.1",
           "buildVersion": "2",
           "date": "2026-11-27",
