@@ -1,6 +1,6 @@
 # Aberfeldy Studios AltStore Source
 
-This repository hosts the AltStore Classic source for **Joust Native Port**.
+This repository hosts the AltStore Classic source for **Jaunt**.
 
 The app contains no Joust ROMs. Users must import a legally obtained, compatible solid-red MAME ROM set after installation.
 

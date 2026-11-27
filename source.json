@@ -3,13 +3,23 @@
   "website": "https://www.aberfeldystudios.com",
   "apps": [
     {
-      "name": "Joust Native Port",
+      "name": "Jaunt",
       "bundleIdentifier": "com.aberfeldystudios.JoustDecomp",
       "developerName": "Aberfeldy Studios",
-      "localizedDescription": "A native iOS source port of Joust. Import your own legally obtained solid-red MAME ROM set to play; no game ROMs are included.",
+      "localizedDescription": "Jaunt is a native iOS arcade source port. Import your own legally obtained solid-red Joust MAME ROM set to play; no game ROMs are included.",
       "iconURL": "https://raw.githubusercontent.com/swifteves/JoustDecomp-AltStore/main/assets/app-icon.png",
       "category": "games",
       "versions": [
+        {
+          "version": "0.1.6",
+          "buildVersion": "7",
+          "date": "2026-11-27",
+          "localizedDescription": "Adds physical touch-down controls with native haptics, a press-lit coin insert, and a Joust-inspired yellow ball-top joystick.",
+          "downloadURL": "https://github.com/swifteves/JoustDecomp-AltStore/releases/download/v0.1.6/Jaunt-0.1.6.ipa",
+          "size": 3029699,
+          "sha256": "d17677266620dac030d1fc5e68d8957420fe292943a4240b9d097d6e311ce969",
+          "minOSVersion": "17.0"
+        },
         {
           "version": "0.1.5",
           "buildVersion": "6",
