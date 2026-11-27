@@ -11,6 +11,16 @@
       "category": "games",
       "versions": [
         {
+          "version": "0.1.4",
+          "buildVersion": "5",
+          "date": "2026-11-27",
+          "localizedDescription": "Expands the arcade cabinet to fill the usable display on iPhone and iPhone Duo, with tighter responsive margins.",
+          "downloadURL": "https://github.com/swifteves/JoustDecomp-AltStore/releases/download/v0.1.4/Joust-Native-Port-0.1.4.ipa",
+          "size": 3003232,
+          "sha256": "5e3de9ca17edeed0c721908f2fc087f4a59896922879d9cf671353552898ada5",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.1.3",
           "buildVersion": "4",
           "date": "2026-11-27",
