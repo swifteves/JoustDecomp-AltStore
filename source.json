@@ -11,6 +11,16 @@
       "category": "games",
       "versions": [
         {
+          "version": "0.1.1",
+          "buildVersion": "2",
+          "date": "2026-11-27",
+          "localizedDescription": "Fixes AltStore installation by shipping a valid ad-hoc code signature for AltStore to replace during signing.",
+          "downloadURL": "https://github.com/swifteves/JoustDecomp-AltStore/releases/download/v0.1.1/Joust-Native-Port-0.1.1.ipa",
+          "size": 2989841,
+          "sha256": "a02d0baa167545da63acd96db5879979f3c92fbd3fc2a5f35331d51d5ebaab7c",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.1.0",
           "buildVersion": "1",
           "date": "2026-11-27",
