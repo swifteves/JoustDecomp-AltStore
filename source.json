@@ -11,6 +11,16 @@
       "category": "games",
       "versions": [
         {
+          "version": "0.1.7",
+          "buildVersion": "8",
+          "date": "2026-11-27",
+          "localizedDescription": "Adds an explicit 1P/2P selector with 1P as the default, controller multiplayer at any screen size, and shared touch controls on wide iPad and Duo displays.",
+          "downloadURL": "https://github.com/swifteves/JoustDecomp-AltStore/releases/download/v0.1.7/Jaunt-0.1.7.ipa",
+          "size": 3063126,
+          "sha256": "b900f3ed512fdb2c7c39457b542ed42620702c3820fb69d9640e500cccfc04b7",
+          "minOSVersion": "17.0"
+        },
+        {
           "version": "0.1.6",
           "buildVersion": "7",
           "date": "2026-11-27",
