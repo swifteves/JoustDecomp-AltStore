@@ -250,7 +250,7 @@ index 4123f30..6f433bb 100644
          static UEObject _lastView;
          static int _hold;
 diff --git a/HP1.Core/Runtime/VM/UEInterpreter.Plan.cs b/HP1.Core/Runtime/VM/UEInterpreter.Plan.cs
-index 7d7826b..587228d 100644
+index 7d7826b..e7f7df1 100644
 --- a/HP1.Core/Runtime/VM/UEInterpreter.Plan.cs
 +++ b/HP1.Core/Runtime/VM/UEInterpreter.Plan.cs
 @@ -110,7 +110,7 @@ namespace HP1.UEScript
@@ -258,19 +258,19 @@ index 7d7826b..587228d 100644
                  object val = props.GetSlot(_slot);
                  if (val is null && pr.Special != UEPropRef.None) return InstanceVariableEval(it, f, Tok).Value;
 -                return val;
-+                return it.Hero.Enabled ? it.Hero.Read(ctx, pr.Name, val) : val;
++                return it.Hero.Enabled ? it.Hero.Read(it, f, pr.Name, val) : val;
              }
              internal override UELValueRef LEval(UEInterpreter it, UEFrame f) => it.InstanceLValue(f, Tok);
          }
 diff --git a/HP1.Core/Runtime/VM/UEInterpreter.TokenHandlers.cs b/HP1.Core/Runtime/VM/UEInterpreter.TokenHandlers.cs
-index bb2e8be..b39e9f2 100644
+index bb2e8be..c51e667 100644
 --- a/HP1.Core/Runtime/VM/UEInterpreter.TokenHandlers.cs
 +++ b/HP1.Core/Runtime/VM/UEInterpreter.TokenHandlers.cs
 @@ -870,6 +870,7 @@ namespace HP1.UEScript
                  else if (pr.Special == UEPropRef.XLevel)
                      val = interp.XLevel;
              }
-+            if (interp.Hero.Enabled) val = interp.Hero.Read(ctx, name, val);
++            if (interp.Hero.Enabled) val = interp.Hero.Read(interp, frame, name, val);
              return new UEEvalResult { Value = val, Result = UEStmtResult.Next };
          }
  
@@ -308,19 +308,20 @@ index 8a798c4..6f611d3 100644
              });
              // Original: Engine.dll ?execSetTimer@AActor@@QAEXAAUFFrame@@QAX@Z [HP3 0x104d1770]
 diff --git a/HP1.Core/Runtime/VM/UEPortScriptOverrides.cs b/HP1.Core/Runtime/VM/UEPortScriptOverrides.cs
-index 6552827..b0d5692 100644
+index 6552827..6d9039b 100644
 --- a/HP1.Core/Runtime/VM/UEPortScriptOverrides.cs
 +++ b/HP1.Core/Runtime/VM/UEPortScriptOverrides.cs
-@@ -76,6 +76,8 @@ namespace HP1.UEScript
+@@ -76,6 +76,9 @@ namespace HP1.UEScript
          // profile's (UEGameProfile.Overrides); HP2's is HP2Table below.
          internal static readonly (string Class, string Function, Handler Body)[] HP1Table =
          {
 +            ("baseHarry", "TakeDamage", HeroMode.Hit),
 +            ("baseHarry", "AddHealth", HeroMode.Frog),
++            ("tut3Peeves", "TakeSpellEffect", HeroMode.PeevesHit),
              ("FEOptionsPage", "IsSupportedResolution", (interp, self, args, original) => true),
              ("HPMenuOptionComboList", "BeforePaint", ComboListBeforePaint),
              ("UWindowVScrollBar", "Paint", ScrollBarPaint),
-@@ -95,8 +97,33 @@ namespace HP1.UEScript
+@@ -95,8 +98,33 @@ namespace HP1.UEScript
              ("FEBook", "ChangePage", ChangePageClosesComboList),
              ("FEBook", "KeyEvent", KeySkipsSplash),
              ("FEStoryBookPage", "KeyEvent", SpaceSkipsStoryPage),
@@ -354,7 +355,7 @@ index 6552827..b0d5692 100644
          // The overrides of HP2's scripts (hgame.u), by author decision 2026-11-16 (NOT ORIGINAL): FESoundVideoPage's
          // "Video" column as HP1's — the resolution list offers every device mode (rebuilt after the shipped body: its filter
          // IsSupportedResolution keeps 640x480/800x600/1024x768, and its split loop adds only tokens followed by a space, so
-@@ -121,6 +148,8 @@ namespace HP1.UEScript
+@@ -121,6 +149,8 @@ namespace HP1.UEScript
          // Options/Video page's rows are the first comment's (line hp2/ingame-video).
          internal static readonly (string Class, string Function, Handler Body)[] HP2Table =
          {
@@ -363,7 +364,7 @@ index 6552827..b0d5692 100644
              ("FESoundVideoPage", "LoadAvailableSettings", Hp2VideoLoadSettings),
              ("FESoundVideoPage", "SettingsChanged", OptionsSettingsChanged),
              ("UWindowWindow", "PaintClients", Hp2VideoPaintClients),
-@@ -154,6 +183,7 @@ namespace HP1.UEScript
+@@ -154,6 +184,7 @@ namespace HP1.UEScript
          // "x32") see the 32-bit branch: the text is never BitDepthText[0].
          internal static readonly (string Class, string Function, Handler Body)[] HP3Table =
          {
@@ -371,7 +372,7 @@ index 6552827..b0d5692 100644
              ("Tab_OptionsSoundVid", "TabOptions_OnLoadINI", Hp3VideoLoadIni),
              ("Tab_OptionsSoundVid", "TabOptions_OnChange", Hp3VideoOnChange),
              // DECISIONS 2026-12-13 "HP3 Options: the hidden settings" (UEPortScriptOverrides.Hp3Options.cs)
-@@ -1643,6 +1673,12 @@ namespace HP1.UEScript
+@@ -1643,6 +1674,12 @@ namespace HP1.UEScript
          // Cache keyed by the function itself: the check runs on every script call, so it
          // is read WITHOUT a lock — a published snapshot never changes, a new function
          // publishes a copy.
@@ -1267,13 +1268,18 @@ index b09aadb..af52e43 100644
          {
              lock (_byPath) return _byPath.TryGetValue(path ?? "", out tex);
 diff --git a/docs/differences.md b/docs/differences.md
-index c136613..cd42b8f 100644
+index c136613..7419f6f 100644
 --- a/docs/differences.md
 +++ b/docs/differences.md
-@@ -5,7 +5,11 @@ not original behaviour. They apply to both games (Harry Potter and the Philosoph
+@@ -5,7 +5,16 @@ not original behaviour. They apply to both games (Harry Potter and the Philosoph
  HP2) unless a bullet says otherwise; a bullet marked *HP1 only* fixes something HP2's own code already does right or does
  not have.
  
++**Wizardry difficulty settings, not original**
++- In HP1, Hero and Auror give Filch more hearing range in clear corridors and let him hear running at high frame rates. Normal uses the original scripts unchanged.
++- In HP1's Second Floor Landing fight, Hero and Auror increase the speed of Peeves's throws and reduce the damage he takes from each successful Flipendo cast.
++- HP1's built-in Level Select shares File 1's difficulty while keeping its own checkpoint. On Hero and Auror, Malfoy moves faster and takes five or seven cracker hits respectively.
++
 +**Wizardry on iPhone, not original**
 +- On tall portrait phones, gameplay uses the upper half below the top safe inset. The touch controller occupies the lower half. Landscape restores the overlay, and the Duo inner display retains its separate hinge layout.
 +
@@ -2018,7 +2024,7 @@ index a7c121a..93166a8 100644
          // Quads 32×16 px, U 0..1 over a 2×1 texture (texel 0 black, texel 1 white), Opaque (branch 0, white colour):
          // S Smooth at x 0..32, P nearest at x 64..96. Column i samples u = (i + 0.5)/32: bilinear gives
 diff --git a/hpengine/ios/Info.plist b/hpengine/ios/Info.plist
-index 0c8fb7e..b28f776 100644
+index 0c8fb7e..75e36cc 100644
 --- a/hpengine/ios/Info.plist
 +++ b/hpengine/ios/Info.plist
 @@ -2,12 +2,16 @@
@@ -2028,9 +2034,9 @@ index 0c8fb7e..b28f776 100644
 -    <!-- The names the macOS package uses (hpengine/Packaging/make_app.sh): HP1, "Harry Potter (HPEngine)"; the home
 -         screen shows about twelve characters, so it is "Harry Potter" there. -->
 +    <key>CFBundleShortVersionString</key>
-+    <string>1.0.3</string>
++    <string>1.0.4</string>
 +    <key>CFBundleVersion</key>
-+    <string>4</string>
++    <string>5</string>
      <key>CFBundleName</key>
 -    <string>HP1</string>
 +    <string>Wizardry</string>
@@ -2060,10 +2066,10 @@ index 0c8fb7e..b28f776 100644
      <key>UIFileSharingEnabled</key>
      <true/>
 diff --git a/hpengine/ios/IosEntry.cs b/hpengine/ios/IosEntry.cs
-index 0d01ec2..d74a4fe 100644
+index 0d01ec2..b2c574e 100644
 --- a/hpengine/ios/IosEntry.cs
 +++ b/hpengine/ios/IosEntry.cs
-@@ -2,12 +2,156 @@
+@@ -2,12 +2,158 @@
  using System.Runtime.CompilerServices;
  using System.Runtime.InteropServices;
  using Foundation;
@@ -2117,7 +2123,9 @@ index 0d01ec2..d74a4fe 100644
 +            {
 +                AudioMuted = true;
 +                var hero = Tools.Hero;
-+                flags |= (hero?.Slot ?? 0) << 16;
++                // Wizardry, not original. Tell settings when the built-in
++                // HP1 level selector shares File 1's difficulty.
++                flags |= (hero?.LevelSelect == true ? 10 : hero?.Slot ?? 0) << 16;
 +                if (hero != null) flags |= (int)hero.Mode << 12;
 +                fixed (byte* p = Encoding.UTF8.GetBytes(Tools.Report() + "\0"))
 +                    Tools.Command = Settings(Tools.Volume, &flags, p);
@@ -2220,7 +2228,7 @@ index 0d01ec2..d74a4fe 100644
  
          static int RunIos(string[] args)
          {
-@@ -17,10 +161,11 @@ namespace HPEngine
+@@ -17,10 +163,11 @@ namespace HPEngine
                  (name, _, _) => name == "SDL3" ? sdl : 0);
              // The .NET iOS host passes Main no arguments; the launch arguments (Xcode scheme, devicectl) are in NSProcessInfo.
              iosArgs = args.Length > 0 ? args : NSProcessInfo.ProcessInfo.Arguments.Skip(1).ToArray();
@@ -2236,7 +2244,7 @@ index 0d01ec2..d74a4fe 100644
              // Touches are the on-screen controls (Input/TouchControls.cs), not also a mouse: SDL's emulated mouse would turn
              // and click as well.
              SDL.SDL3.SDL_SetHint("SDL_TOUCH_MOUSE_EVENTS", "0");
-@@ -39,24 +184,104 @@ namespace HPEngine
+@@ -39,24 +186,104 @@ namespace HPEngine
                  Console.WriteLine($"[iOS] launch arguments: {(iosArgs.Length == 0 ? "none" : string.Join(' ', iosArgs))}");
                  if (iosArgs.Contains("--root") || iosArgs.Contains("--selftest-gpu")) return Run(iosArgs);
  

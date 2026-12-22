@@ -45,7 +45,7 @@ public sealed partial class HeroMode
             { "BroomDraco", "fBludgerLaunchTimeMin fBludgerLaunchTimeMax", Sooner },
             { "BossTrollChase", "fSwingClubAnimRate", Faster },
             { "BathroomTroll", "ThrowRate", Faster },
-            { "SneakFilch SneakNorris", "fOnStoneDistance fOnWoodDistance fOnCarpetDistance", Keener },
+            { "SneakNorris", "fOnStoneDistance fOnWoodDistance fOnCarpetDistance", Keener },
             // Keep the flute and overlapping sleep windows exactly as authored.
             { "Fluffy", "fAttackTimerStart", Sooner },
             { "DevilsSnare DevilsSnareNew", "fOverAllSnareSpeed", Faster },
@@ -72,7 +72,9 @@ public sealed partial class HeroMode
             { "orangesnail orangesnailsp1", "fGroundspeedNormal fGroundspeedEcto fGroundspeedRam fGroundspeedEctoRam", Faster },
             { "SpikyPlant", "SpikeSpeed", Faster },
             { "WillowRoot", "fGetAngryDistance", Keener },
-            { "BossRailMove", "GroundSpeed", Faster },
+            // Scale Malfoy's actual lateral movement, including after loading a checkpoint.
+            // Leave the interpolated base speeds and cracker fuses alone.
+            { "BossRailMove", "MoveSpeed", new(1.12f, 1.25f) },
             { "Peeves", "HitDamage", Tougher },
             // Keep the web anchors, health phase boundaries and final blow intact.
             { "Aragog", "damageVulnerable", Tougher },
@@ -101,6 +103,53 @@ public sealed partial class HeroMode
             { "DementorBoss", "RadialMovementSpeed ChanceOfShootAfterMove", Faster },
         }
     };
+
+    // The Lumos encounter uses the same class but has its own scripted exit.
+    static bool SecondFloorLanding(UEInterpreter vm) =>
+        vm.Natives is UEGameEngineNatives engine &&
+        string.Equals(System.IO.Path.GetFileNameWithoutExtension(engine.Runtime.LoadedMapPath),
+            "Lev_Tut3b", StringComparison.OrdinalIgnoreCase);
+
+    // Wizardry difficulty tuning, not original. Keep the four-point health
+    // scale used by the HUD and the script's zero-health victory check.
+    internal static object PeevesHit(UEInterpreter vm, UEObject self, object[] args, Func<object> original)
+    {
+        if (!vm.Hero.Enabled || !SecondFloorLanding(vm) || self.GetProp("hitCount") is not float before ||
+            before <= 0 || self.CurrentStateName == "dieing") return original();
+        object result = original();
+        // Only adjust a hit accepted by the retail spell handler. Patrol
+        // immunity, missed casts and the normal hit reaction remain intact.
+        if (self.GetProp("hitCount") is float after && after == before - 1f)
+        {
+            float left = before - 4f / (vm.Hero.Auror ? 7 : 5);
+            self.Props["hitCount"] = left < 0.0001f ? 0f : left;
+        }
+        return result;
+    }
+
+    // Wizardry difficulty tuning, not original. Preserve close-range hearing.
+    // Only extend the radius across an open path on the same floor. The script
+    // still decides whether to investigate, pursue the last noise or catch Harry.
+    float FilchHearing(UEInterpreter vm, UEObject filch, float radius, bool carpet)
+    {
+        if (!(radius > 0) || vm.Natives is not UEGameEngineNatives game ||
+            !UEInterpreter.ToBool(filch.GetProp("bSneakActive"))) return radius;
+        var harry = filch.GetProp("PlayerHarry") as UEObject ?? vm.PlayerHarry;
+        if (harry?.CurrentStateName != "PlayerWalking") return radius;
+        // Carpet starts at 64, a third of the hard floor radius. Keep it quieter
+        // but give Filch time to turn before a direct rush reaches his collision box.
+        float extended = radius * (carpet ? (Auror ? 3f : 2.25f) : (Auror ? 2.25f : 1.75f));
+        var from = UEInterpreter.AsVector3(filch.GetProp("Location"));
+        var to = UEInterpreter.AsVector3(harry.GetProp("Location"));
+        var offset = to - from;
+        float distance2 = offset.sqrMagnitude;
+        // The open approach to the library stairs has an 89-unit height change.
+        if (distance2 < radius * radius || distance2 >= extended * extended || Math.Abs(offset.z) > 96)
+            return radius;
+        const int levelAndMovers = 6;
+        return game.Runtime.SingleLineCheck(vm, filch, null, from, to, default, levelAndMovers).Blocked
+            ? radius : extended;
+    }
 
     object CombatValue(UEObject actor, string key, object value)
     {

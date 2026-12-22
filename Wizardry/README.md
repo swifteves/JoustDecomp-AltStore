@@ -28,9 +28,16 @@ Open the **controller** on the shelf, select a game and choose **Normal**, **Her
 | Chocolate Frog healing | 100% | 80% | 60% |
 | Selected attack and movement speeds | Original | +8% | +16% |
 | Selected attack delays | Original | −8% | −16% |
-| HP1 Malfoy hits to win | 3 | 4 | 5 |
+| HP1 Malfoy cracker hits to win | 3 | 5 | 7 |
+| HP1 Malfoy movement speed | Original | +12% | +25% |
+| HP1 Second Floor Landing Peeves, successful Flipendo hits | 4 | 5 | 7 |
+| HP1 Second Floor Landing Peeves, throw speed | 400 | 450 | 500 |
+| HP1 Filch hearing on stone and wood, in game units | 192 | 336 | 432 |
+| HP1 Filch hearing on carpet, in game units | 64 | 144 | 192 |
 | HP2 Aragog clean weak-point hits | 7 | 8 | 9 |
 | HP2 damage dealt to duelling opponents on solid hits | 100% | About 85% | About 75% |
+
+In both HP1 stealth levels, Filch can hear running at high frame rates on Hero and Auror. The extra hearing range requires a clear path and a height difference of at most 96 units. You can wait under the cloak for his patrol to pass or take the quieter carpet route. His chase speed and capture rules are unchanged.
 
 Damage bonuses skip hits under 4, hits of 100 or more and specified environmental damage such as falls and crushing. Hits of 90–99 use the smaller bonus on both harder settings and stop at 99 before the game applies its own modifiers. HP2 halves the bonus on its built-in hard setting. HP3 applies extra damage only to the lead character. HP1 scales ten-point healing calls and HP3 scales the shared frog heal.
 
@@ -42,7 +49,7 @@ The [encounter rules](Mods/EncounterTuning.cs) target specific combat properties
 * **HP2** adjusts the Willow, snakes, Goyle, Quidditch opponents, duellists, gnomes, imps, pixies, spiders, crabs, snails, Doxies, Bowtruckles, plants and Horklumps. Peeves and Aragog take less damage. Aragog attacks more often. The Basilisk fires faster and leaves less downtime, with the original sword and final-hole requirements.
 * **HP3** adjusts gnomes, imps, Bundimuns, crabs, skeletons, salamanders, flying creatures and books, Horklumps, spiders, the werewolf and Peeves. The Monster Book replaces pages sooner and they move faster. Dementors apply frost more often, and boss Dementors move in faster and are more likely to fire. Freeze duration, refreezing and wave counts stay the same.
 
-Each game keeps a separate choice for each numbered slot, even when replacing a save. No marker means Normal. Existing empty `Hero-1.on` through `Hero-6.on` markers still mean Hero. Auror stores `auror` in the same marker. The original save format is unchanged.
+Each game keeps a separate choice for each numbered slot, even when replacing a save. HP1’s built-in Level Select uses File 1’s difficulty. Changing it in Level Select also changes File 1’s difficulty. Checkpoints stay in the game’s separate Level Select slot. No marker means Normal. Existing empty `Hero-1.on` through `Hero-6.on` markers still mean Hero. Auror stores `auror` in the same marker. The original save format is unchanged.
 
 Run `Mobile/Tests/Hero/run.sh` from this workspace with all three local games. The tests use temporary saves. They drive selected hits, phase transitions and victory conditions directly. They do not measure how easy it is to land those hits in live play.
 

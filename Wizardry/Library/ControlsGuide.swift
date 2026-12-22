@@ -135,6 +135,10 @@ private struct DifficultySettings: View {
                     )).labelsHidden()
                 }
             }
+            if game == .stone {
+                Text("HP1’s built-in Level Select uses File 1’s difficulty and saves progress separately.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
             if let error { Text(error).foregroundStyle(.red) }
             Text("Hero and Auror make enemies more aggressive and reduce Chocolate Frog healing by 20% and 40%. Difficulty stays with the slot until you change it.")
                 .font(.footnote).foregroundStyle(.secondary)

@@ -1,3 +1,18 @@
+# Wizardry 1.0.4 release checks
+
+On December 22, 2026, both HP1 stealth levels passed difficulty checks with temporary saves. The tests use the original movement and detection scripts with controlled positions, floor materials and frame intervals. Filch ignored a stationary cloaked player, heard running at the new distances, and gained no extra range behind a wall. The tests also checked the Level Select difficulty, Malfoy’s defeat on the seventh Auror hit, Peeves’s projectile speed, health indicator and victory trigger, and the original four-hit Lumos encounter. Full playthroughs remain untested.
+
+The public IPA passed strict signature verification. AltStore installation and re-signing remain untested.
+
+## SHA-256
+
+```
+ebb800661c584187f333be52b5bde9c066f04ff64e4621b52af13176ba8d5ac6  Wizardry-1.0.4.ipa
+be25e12e40d5bf6d4cffaa84718e270cdb63c03eb67b6a33b69b586f134c52db  Wizardry-1.0.4-source.tar.gz
+```
+
+---
+
 # Wizardry 1.0.3 release checks
 
 On December 22, 2026, simulator tests exercised all three games’ actions at 375 × 667, 382 × 678, 402 × 874 and 440 × 956 points. Taps just outside the left edge of each action activated that button. The expanded targets stayed clear of one another and the stick. Rotating to landscape reset the extra padding. A UIKit preview used a static gameplay frame.

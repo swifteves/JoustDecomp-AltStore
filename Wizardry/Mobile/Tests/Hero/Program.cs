@@ -57,7 +57,99 @@ try
     UEObject Actor(string name) => (game != null ? game.Runtime.Actors.AsEnumerable() :
         app!.Map.Objects.Values.AsEnumerable()).First(x => x?.Class?.Name.ToString() == name);
 
-    if (scenario == "HP3_DementorBattle")
+    if (scenario is "Lev_Tut3b" or "Lev3_Lumos")
+    {
+        var mode = Enum.Parse<Difficulty>(args[2]);
+        hero.Set(mode);
+        var foe = Actor("tut3Peeves");
+        var wand = (UEObject)foe.GetProp("Weapon");
+        var spell = new UEObject { Class = UEClassRegistry.Shared.Find("HPBase", "spellFlip"), Interp = vm };
+        int tier = scenario == "Lev_Tut3b" ? (int)mode : 0;
+        int hits = new[] { 4, 5, 7 }[tier];
+        if (scenario == "Lev_Tut3b")
+        {
+            Call(wand, "forcespell", player);
+            var shot = (UEObject)wand.GetProp("LastCastedSpell");
+            var velocity = UEInterpreter.AsVector3(shot.GetProp("Velocity"));
+            velocity.z -= 120; // Subtract the original upward impulse.
+            Check(Math.Abs(velocity.magnitude - (400 + 50 * tier)) < 1, "Wrong Peeves launch speed");
+            Check(UEValue.AsFloat(shot.GetProp("Speed")) == 400, "Stored projectile speed changed");
+            Console.WriteLine($"PASS {mode} Peeves throw speed {velocity.magnitude}");
+        }
+        var dispatcher = game!.Runtime.Actors.First(x => x?.Class?.Name.ToString() == "Dispatcher"
+            && x.GetProp("Tag")?.ToString() == foe.GetProp("Event")?.ToString());
+        object Cast() => vm.Invoke(foe, vm.FindEventFunction(foe, "TakeSpellEffect"), spell);
+        vm.EnterState(foe, "patrol", "Begin");
+        Cast();
+        Check(UEValue.AsFloat(Call(foe, "GetHealth")) == 1, "Patrol immunity lost");
+        player.Props["underAttack"] = true;
+        player.Props["BossTarget"] = foe;
+        for (int i = 1; i <= hits; i++)
+        {
+            // Present an open attack window, then run the original hit animation and state logic.
+            vm.EnterState(foe, "throwing", "Begin");
+            Check(UEInterpreter.ToBool(Cast()), "Flipendo failed");
+            float health = UEValue.AsFloat(Call(foe, "GetHealth"));
+            Check(Math.Abs(health - (1f - (float)i / hits)) < 0.0001f, "Incorrect Peeves health bar");
+            Step(30);
+            Check((foe.CurrentStateName == "dieing") == (i == hits), "Wrong Peeves defeat timing");
+        }
+        Step(60);
+        Check(!UEInterpreter.ToBool(player.GetProp("underAttack")) && player.GetProp("BossTarget") == null,
+            "Peeves retained control after defeat");
+        Check(dispatcher.CurrentStateName == "Dispatch", "Peeves victory event missing");
+        Console.WriteLine($"PASS {scenario} {mode} Peeves {hits} hits and victory event");
+    }
+    else if (scenario is "Lev4_Sneak" or "Lev4_Sneak2")
+    {
+        var filch = Actor("SneakFilch");
+        var world = game!.Runtime;
+        var start = UEInterpreter.AsVector3(filch.GetProp("Location"));
+        Check(player.Class.Name.ToString() == "InvisibleHarry", "Missing cloak player");
+        vm.EnterState(player, "PlayerWalking", "Begin");
+        Call(player, "PlayFootStep");
+        var floor = (UEObject)player.GetProp("HitTexture");
+        filch.Props["bSneakActive"] = true;
+        void Listen(int distance, int material, int fps, bool chase, int speed = 200, bool blocked = false)
+        {
+            vm.EnterState(filch, "Idle", "Begin");
+            var pos = start + new UEVector(blocked ? -distance : distance, 0, -9);
+            Check(world.SingleLineCheck(vm, filch, null, start, pos, default, 6).Blocked == blocked, "Wrong test corridor");
+            floor.Props["FootstepSound"] = (byte)material;
+            player.Props["Location"] = pos;
+            player.Props["LastLocation"] = pos - new UEVector((float)speed / fps, 0, 0);
+            player.Props["Velocity"] = new UEVector(speed, 0, 0);
+            Call(player, "OverrideTick", 1f / fps);
+            Call(filch, "FindHarryTick", 1f / fps);
+            Check(filch.CurrentStateName == (chase ? "RunLocation" : "Idle"),
+                $"{scenario} {hero.Mode} floor={material} distance={distance} fps={fps} speed={speed} blocked={blocked} got {filch.CurrentStateName}");
+        }
+        foreach (var mode in modes)
+        {
+            hero.Set(mode);
+            foreach (int material in new[] { 0, 2 })
+            {
+                Listen(180, material, 60, true);
+                Listen(300, material, 60, mode != Difficulty.Normal);
+                Listen(390, material, 60, mode == Difficulty.Auror);
+                Listen(460, material, 60, false);
+                Listen(300, material, 60, false, blocked: true);
+                Listen(130, material, 60, false, speed: 0);
+                Listen(170, material, 120, mode != Difficulty.Normal);
+                Listen(300, material, 120, mode != Difficulty.Normal);
+                Listen(300, material, 30, mode != Difficulty.Normal);
+            }
+            Listen(60, 1, 60, true);
+            Listen(85, 1, 60, mode != Difficulty.Normal);
+            Listen(130, 1, 60, mode != Difficulty.Normal);
+            Listen(170, 1, 60, mode == Difficulty.Auror);
+            Listen(200, 1, 60, false);
+            Console.WriteLine($"PASS {scenario} {mode} Filch hearing, cover, carpet and 30/60/120 Hz");
+        }
+        hero.Set(Difficulty.Normal);
+        Listen(200, 0, 60, false);
+    }
+    else if (scenario == "HP3_DementorBattle")
     {
         hero.Set(Difficulty.Auror);
         var manager = app!.Map.Objects.Values.First(x => x?.Class?.Name.ToString() == "DementorManager"
@@ -185,7 +277,7 @@ try
             Call(player, "AddHealth", 10);
             Check(UEValue.ToInt(player.GetProp("LifePotions")) == 60 - 2*(int)mode, "HP1 frog");
             float health = UEValue.AsFloat(Call(boss, "GetHealth"));
-            Check(Math.Abs(health - (1f - 1f/(3+(int)mode))) < 0.001f, "Malfoy");
+            Check(Math.Abs(health - (1f - 1f/(3+2*(int)mode))) < 0.001f, "Malfoy");
             Check(UEValue.ToInt(boss.GetProp("iNumHitsToBeat")) == 3, "Changed stored boss threshold");
         }
         hero.Set(Difficulty.Auror);
@@ -193,17 +285,23 @@ try
         page.Props["nSelectedSlot"] = 1;
         Step(1);
         Check(hero.Mode == Difficulty.Normal, "Auror leaked to second file");
-        page.Props["nSelectedSlot"] = 0;
+        Call(page, "SetSelectedSlot", 9);
         Step(1);
-        Check(hero.Mode == Difficulty.Auror, "Auror did not reload");
+        Check(hero.LevelSelect && hero.Slot == 1 && hero.Mode == Difficulty.Auror, "Level Select lost Auror");
+        Check(UEValue.ToInt(page.GetProp("nSelectedSlot")) == 9, "Level Select checkpoint redirected");
         boss.Props["iNumHits"] = 0;
-        for (int i=1; i<=5; i++)
+        for (int i=1; i<=7; i++)
         {
             Call(boss, "TakeDamage", 1, player, default(UEVector), default(UEVector), "");
             Step(120);
             Check(UEValue.ToInt(boss.GetProp("iNumHits")) == i, "Malfoy did not register hit");
+            if (i < 7) Check(UEValue.AsFloat(Call(boss,"GetHealth")) > 0 && boss.CurrentStateName != "stateIdle", "Early victory");
         }
         Check(UEValue.AsFloat(Call(boss,"GetHealth")) == 0 && boss.CurrentStateName == "stateIdle", "Malfoy defeat state");
+        Console.WriteLine("PASS HP1 Level Select, Auror, seven Malfoy hits and victory");
+        Call(page, "SetSelectedSlot", 0);
+        Step(1);
+        Check(!hero.LevelSelect && hero.Mode == Difficulty.Auror, "Auror did not reload");
     }
     else
     {

@@ -14,6 +14,12 @@ run_scenario() {
     dotnet "$project/bin/Release/net11.0/Hero.dll" "$@"
 }
 run_scenario 1
+run_scenario 1 Lev_Tut3b Normal
+run_scenario 1 Lev_Tut3b Hero
+run_scenario 1 Lev_Tut3b Auror
+run_scenario 1 Lev3_Lumos Auror
+run_scenario 1 Lev4_Sneak
+run_scenario 1 Lev4_Sneak2
 run_scenario 1 Lev5_Final
 run_scenario 2
 run_scenario 2 Duel01
