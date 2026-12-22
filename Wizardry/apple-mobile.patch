@@ -2018,7 +2018,7 @@ index a7c121a..93166a8 100644
          // Quads 32×16 px, U 0..1 over a 2×1 texture (texel 0 black, texel 1 white), Opaque (branch 0, white colour):
          // S Smooth at x 0..32, P nearest at x 64..96. Column i samples u = (i + 0.5)/32: bilinear gives
 diff --git a/hpengine/ios/Info.plist b/hpengine/ios/Info.plist
-index 0c8fb7e..d651aad 100644
+index 0c8fb7e..b28f776 100644
 --- a/hpengine/ios/Info.plist
 +++ b/hpengine/ios/Info.plist
 @@ -2,12 +2,16 @@
@@ -2028,9 +2028,9 @@ index 0c8fb7e..d651aad 100644
 -    <!-- The names the macOS package uses (hpengine/Packaging/make_app.sh): HP1, "Harry Potter (HPEngine)"; the home
 -         screen shows about twelve characters, so it is "Harry Potter" there. -->
 +    <key>CFBundleShortVersionString</key>
-+    <string>1.0.2</string>
++    <string>1.0.3</string>
 +    <key>CFBundleVersion</key>
-+    <string>3</string>
++    <string>4</string>
      <key>CFBundleName</key>
 -    <string>HP1</string>
 +    <string>Wizardry</string>

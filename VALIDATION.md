@@ -1,3 +1,18 @@
+# Wizardry 1.0.3 release checks
+
+On December 22, 2026, simulator tests exercised all three games’ actions at 375 × 667, 382 × 678, 402 × 874 and 440 × 956 points. Taps just outside the left edge of each action activated that button. The expanded targets stayed clear of one another and the stick. Rotating to landscape reset the extra padding. A UIKit preview used a static gameplay frame.
+
+The public IPA passed strict signature verification. AltStore installation and re-signing remain untested.
+
+## SHA-256
+
+```
+6e1ac09bae16538fe9994ee49b6e4808368d928f26177a2e32bf2f19e13701d1  Wizardry-1.0.3.ipa
+563f37c42477e24bff0baa84e274dc7c16552c540c6901e51057a5844e510c66  Wizardry-1.0.3-source.tar.gz
+```
+
+---
+
 # Wizardry 1.0.2 release checks
 
 Checked on December 22, 2026.

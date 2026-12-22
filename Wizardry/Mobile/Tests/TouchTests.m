@@ -281,6 +281,7 @@ int main(void) {
         [chamber layoutIfNeeded];
         [pad layoutIfNeeded];
         assert(pad.laptop && [pad.buttons[3].accessibilityLabel isEqual:@"Potion"]);
+        assert(pad.actionPadding == 0);
         int actions[] = {SDLK_ESCAPE, SDLK_TAB, SDLK_RETURN, SDLK_SPACE, -SDL_BUTTON_RIGHT, -SDL_BUTTON_LEFT};
         for (int i = 0; i < 6; ++i) {
             assert(CGRectContainsRect(pad.controller, pad.buttons[i].frame));
@@ -327,12 +328,16 @@ int main(void) {
         duo.forceLaptop = NO;
         for (int year = 1; year <= 3; ++year) {
             collection_prepare(year);
+            [pad removeFromSuperview];
+            InstallControls(duo.view);
             for (NSValue *size in @[[NSValue valueWithCGSize:CGSizeMake(375,667)],
+                                    [NSValue valueWithCGSize:CGSizeMake(382,678)],
                                     [NSValue valueWithCGSize:CGSizeMake(402,874)],
                                     [NSValue valueWithCGSize:CGSizeMake(440,956)]]) {
                 CGSize screen = size.CGSizeValue;
                 duo.view.frame = (CGRect){CGPointZero, screen};
                 [duo viewDidLayoutSubviews];
+                [duo.view layoutIfNeeded];
                 [pad layoutIfNeeded];
                 assert(pad.laptop && CGRectGetMaxY(pad.field) == floor(screen.height / 2));
                 assert(CGRectGetMinY(pad.controller) == CGRectGetMaxY(pad.field));
@@ -343,10 +348,24 @@ int main(void) {
                     assert(button.configuration.image.size.width <= button.bounds.size.width - 6);
                     assert(button.configuration.image.size.height <= button.bounds.size.height - 6);
                     assert([pad hitTest:button.center withEvent:nil] == pad);
+                    if (button.tag < 3) continue;
+                    CGRect target = [pad targetForButton:button];
+                    assert(target.size.width >= 65 && CGRectContainsRect(pad.controller, target));
+                    assert(!CGRectIntersectsRect(target, CGRectInset(pad.ring.frame,-18,-18)));
+                    for (UIButton *other in pad.buttons)
+                        if (button != other) assert(!CGRectIntersectsRect(target, [pad targetForButton:other]));
+                    // Just outside the visible circle should still press the right action.
+                    cast.position = CGPointMake(CGRectGetMinX(button.frame) - 1, button.center.y);
+                    [pad touchesBegan:contact(cast) withEvent:nil];
+                    assert(pad.held[@(button.tag)] == (UITouch *)cast && !pad.look && !pad.stick);
+                    [pad touchesEnded:contact(cast) withEvent:nil];
+                    assert(pad.held.count == 0);
                 }
                 duo.view.frame = CGRectMake(0,0,screen.height,screen.width);
                 [duo viewDidLayoutSubviews];
                 assert(!pad.laptop && CGRectEqualToRect(pad.field,duo.view.bounds));
+                [pad layoutIfNeeded];
+                assert(pad.actionPadding == 0);
             }
         }
         puts("PASS portrait upper game, lower touch controls and landscape return for all games");

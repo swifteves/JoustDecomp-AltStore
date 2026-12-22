@@ -65,6 +65,7 @@ UIButtonConfiguration *ControlAppearance(BOOL primary) {
 @property(nonatomic) CGPoint delta, lookAnchor, castAnchor;
 @property(nonatomic) BOOL looking, aiming, laptop;
 @property(nonatomic) CGRect field, controller;
+@property(nonatomic) CGFloat actionPadding;
 @property(nonatomic, strong) UIView *deck;
 @property(nonatomic, strong) UILabel *hint;
 @property(nonatomic) CFTimeInterval sampledAt;
@@ -169,16 +170,27 @@ static const int keys[] = {SDLK_ESCAPE, SDLK_RETURN, SDLK_SPACE, SDLK_A, -SDL_BU
     CGFloat right = CGRectGetMaxX(area), bottom = CGRectGetMaxY(area);
     CGFloat d = MAX(44, MIN(74, MIN(area.size.width / 5.1, area.size.height / 4.4)));
     CGFloat r = d * 0.96;
+    self.actionPadding = 0;
     if (self.laptop) {
         d = MAX(44, MIN(86, MIN(area.size.width / 7., area.size.height / 3.8)));
         r = d * 1.09;
+        // On the cover and upright phones, grow only the three thumb actions.
+        // Keep the stick's travel and the physical hinge layout unchanged.
+        BOOL portrait = CGRectGetMinY(self.controller) == CGRectGetMaxY(self.field)
+            && self.bounds.size.height >= self.bounds.size.width * 1.6;
+        if (portrait) {
+            d = MAX(d, MIN(76, MIN(area.size.width / 5.8, area.size.height / 3.6)));
+            // The two closest button frames are 0.08 diameters apart vertically.
+            self.actionPadding = d * 0.035;
+        }
         x += area.size.width * 0.046;
         right -= area.size.width * 0.046;
         y += area.size.height * 0.07;
         bottom -= area.size.height * 0.13;
-        self.hint.center = CGPointMake(CGRectGetMidX(area) - self.controller.origin.x,
+        CGFloat gapStart = x + 2*r, gapEnd = right - 2.15*d - self.actionPadding;
+        self.hint.center = CGPointMake((portrait ? (gapStart + gapEnd)/2 : CGRectGetMidX(area)) - self.controller.origin.x,
                                       bottom - r - self.controller.origin.y);
-        self.hint.hidden = right - x - 4.4 * d < self.hint.bounds.size.width + 16;
+        self.hint.hidden = (portrait ? gapEnd - gapStart : right - x - 4.4*d) < self.hint.bounds.size.width + 16;
     }
     self.ring.frame = CGRectMake(x, bottom - 2*r, 2*r, 2*r);
     self.ring.layer.cornerRadius = r;
@@ -277,12 +289,17 @@ static const int keys[] = {SDLK_ESCAPE, SDLK_RETURN, SDLK_SPACE, SDLK_A, -SDL_BU
     }
 }
 
+- (CGRect)targetForButton:(UIButton *)button {
+    CGFloat padding = button.tag >= 3 ? self.actionPadding : 0;
+    return CGRectInset(button.frame, -padding, -padding);
+}
+
 - (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     [self setLowerAlpha:1];
     for (UITouch *touch in touches) {
         CGPoint p = [touch locationInView:self];
         NSUInteger index = [self.buttons indexOfObjectPassingTest:^BOOL(UIButton *label, NSUInteger i, BOOL *stop) {
-            return !label.hidden && CGRectContainsPoint(label.frame, p);
+            return !label.hidden && CGRectContainsPoint([self targetForButton:label], p);
         }];
         if (index != NSNotFound) {
             if (self.held[@(index)]) continue;
