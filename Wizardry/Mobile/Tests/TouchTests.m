@@ -342,6 +342,18 @@ int main(void) {
                 assert(pad.laptop && CGRectGetMaxY(pad.field) == floor(screen.height / 2));
                 assert(CGRectGetMinY(pad.controller) == CGRectGetMaxY(pad.field));
                 assert(CGRectContainsRect(pad.controller, pad.ring.frame));
+                if (year == 1 || year == 2) {
+                    UIButton *action = pad.buttons[3];
+                    assert([action.accessibilityLabel isEqual:(year == 1 ? @"Broom boost" : @"Potion")]);
+                    NSString *icon = year == 1 ? @"wind" : ([UIImage systemImageNamed:@"flask.fill"] ? @"flask.fill" : @"cross.fill");
+                    UIImage *expected = [UIImage systemImageNamed:icon withConfiguration:action.configuration.image.configuration];
+                    assert([action.configuration.image isEqual:expected]);
+                    cast.position = action.center;
+                    [pad touchesBegan:contact(cast) withEvent:nil];
+                    assert(lastKey == (year == 1 ? SDLK_A : SDLK_SPACE));
+                    [pad touchesEnded:contact(cast) withEvent:nil];
+                    assert(!lastKey);
+                }
                 for (UIButton *button in pad.buttons) {
                     assert(CGRectContainsRect(pad.controller, button.frame));
                     assert(button.configuration.image && button.accessibilityLabel.length > 0);

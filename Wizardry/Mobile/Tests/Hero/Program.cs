@@ -287,7 +287,23 @@ try
         Check(hero.Mode == Difficulty.Normal, "Auror leaked to second file");
         Call(page, "SetSelectedSlot", 9);
         Step(1);
-        Check(hero.LevelSelect && hero.Slot == 1 && hero.Mode == Difficulty.Auror, "Level Select lost Auror");
+        Check(hero.LevelSelect && hero.Slot == 10 && hero.Mode == Difficulty.Hero, "Level Select lost original Hero choice");
+        var levelFlag = Path.Combine(scratch.FullName, "LevelSelect.difficulty");
+        foreach (var mode in modes)
+        {
+            hero.Set(mode);
+            Check(File.ReadAllText(levelFlag) == mode.ToString().ToLowerInvariant(), "Level Select marker");
+            Check(File.ReadAllText(flag) == "auror", "Level Select changed File 1");
+            for (int n = 2; n <= 6; n++)
+                Check(!File.Exists(Path.Combine(scratch.FullName, $"Hero-{n}.on")), "Changed another file");
+            Call(page, "SetSelectedSlot", 0);
+            Step(1);
+            Check(!hero.LevelSelect && hero.Mode == Difficulty.Auror, "File 1 difficulty changed");
+            Call(page, "SetSelectedSlot", 9);
+            Step(1);
+            Check(hero.LevelSelect && hero.Mode == mode, "Level Select difficulty did not persist");
+        }
+        Console.WriteLine("PASS HP1 independent Level Select migration and Normal/Hero/Auror round trips");
         Check(UEValue.ToInt(page.GetProp("nSelectedSlot")) == 9, "Level Select checkpoint redirected");
         boss.Props["iNumHits"] = 0;
         for (int i=1; i<=7; i++)

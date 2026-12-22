@@ -34,6 +34,24 @@ enum GameDifficulty: Int32, CaseIterable {
         }
     }
 
+    // Match HeroMode.Bind on upgrade. Store Normal explicitly so it survives
+    // later changes to File 1 even when Level Select has no checkpoint.
+    static func levelSelect(in folder: URL) throws -> Self {
+        let file = folder.appending(path: "LevelSelect.difficulty")
+        if !FileManager.default.fileExists(atPath: file.path) {
+            let initial = try read(folder.appending(path: "Hero-1.on"))
+            try initial.writeLevelSelect(in: folder)
+            return initial
+        }
+        let value = try String(contentsOf: file, encoding: .utf8)
+        return allCases.first { $0.title.lowercased() == value } ?? .normal
+    }
+
+    func writeLevelSelect(in folder: URL) throws {
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(title.lowercased().utf8).write(to: folder.appending(path: "LevelSelect.difficulty"), options: .atomic)
+    }
+
     // Bits 0–11 are session tools. The save slot is in bits 16 and up.
     static func from(flags: Int32) -> Self {
         Self(rawValue: (flags >> 12) & 3) ?? .normal

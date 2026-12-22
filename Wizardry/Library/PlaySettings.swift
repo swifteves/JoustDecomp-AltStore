@@ -54,7 +54,7 @@ struct PlaySettings: View {
                 switch page {
                 case .play:
                     if flags >> 16 > 0 {
-                        Section(volume == .stone && flags >> 16 == 10 ? "Level Select · File 1 difficulty" : "Save file \(flags >> 16)") {
+                        Section(volume == .stone && flags >> 16 == 10 ? "Level Select difficulty" : "Save file \(flags >> 16)") {
                             DifficultyPicker(label: "Difficulty", mode: Binding(
                                 get: { GameDifficulty.from(flags: flags) },
                                 set: { flags = $0.applying(to: flags) }

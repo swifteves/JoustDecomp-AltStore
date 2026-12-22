@@ -1,3 +1,18 @@
+# Wizardry 1.0.5 release checks
+
+On December 22, 2026, the shelf and engine tests verified separate HP1 Level Select difficulty settings across Normal, Hero and Auror. A copied checkpoint retained Auror across loading and Malfoy took seven hits in the scripted fight. All 15 difficulty scenarios passed. Simulator checks covered boost and potion symbols, actions and button sizes across four portrait sizes on iPhone Duo and iPhone 18 Pro. Full playthroughs remain untested.
+
+The public IPA passed strict signature verification. AltStore installation and re-signing remain untested.
+
+## SHA-256
+
+```
+ec6970d90e40c39a2693a42c9f0bb30ca613bf4d39becfe8b0adcdedd2be9a2c  Wizardry-1.0.5.ipa
+cd9c5299d5ccc718eae07ca18bf3f1f0b8c0649816ffee3ac9446fbbf08bc3b5  Wizardry-1.0.5-source.tar.gz
+```
+
+---
+
 # Wizardry 1.0.4 release checks
 
 On December 22, 2026, both HP1 stealth levels passed difficulty checks with temporary saves. The tests use the original movement and detection scripts with controlled positions, floor materials and frame intervals. Filch ignored a stationary cloaked player, heard running at the new distances, and gained no extra range behind a wall. The tests also checked the Level Select difficulty, Malfoy’s defeat on the seventh Auror hit, Peeves’s projectile speed, health indicator and victory trigger, and the original four-hit Lumos encounter. Full playthroughs remain untested.

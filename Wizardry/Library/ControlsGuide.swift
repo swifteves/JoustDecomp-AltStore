@@ -35,13 +35,13 @@ struct ControlsGuide: View {
                         Label("Jump", systemImage: "arrow.up")
                         if ready & Volume.stone.bit != 0 {
                             Label("Look", systemImage: "eye.fill")
-                            Label("Boost", systemImage: "bolt.fill")
+                            Label("Broom boost", systemImage: "wind")
                         }
                         if ready & (Volume.chamber.bit | Volume.prisoner.bit) != 0 {
                             Label("Map", systemImage: "map.fill")
                         }
                         if ready & Volume.chamber.bit != 0 {
-                            Label("Potion", systemImage: UIImage(systemName: "flask.fill") == nil ? "cross.fill" : "flask.fill")
+                            Label("Health potion / cycle duel spell", systemImage: UIImage(systemName: "flask.fill") == nil ? "cross.fill" : "flask.fill")
                         }
                         if ready & Volume.prisoner.bit != 0 {
                             Label("Use", systemImage: "hand.tap.fill")
@@ -82,6 +82,7 @@ struct ControlsGuide: View {
                     LabeledContent("Move", value: "Arrow keys")
                     LabeledContent("Cast", value: "Left click")
                     LabeledContent("Jump", value: "Right click")
+                    LabeledContent("Broom boost", value: "A")
                     LabeledContent("Skip", value: "Space")
                     LabeledContent("Menu", value: "Escape")
                 }
@@ -108,6 +109,7 @@ private struct DifficultySettings: View {
     let ready: Int
     @State private var selection: Volume?
     @State private var levels = [Int: GameDifficulty]()
+    @State private var levelSelect: GameDifficulty?
     @State private var error: String?
 
     private var installed: [Volume] { Volume.allCases.filter { ready & $0.bit != 0 } }
@@ -119,6 +121,23 @@ private struct DifficultySettings: View {
             Picker("Game", selection: Binding(get: { game }, set: { selection = $0 })) {
                 ForEach(installed) { volume in
                     Text(volume.title.replacingOccurrences(of: "\n", with: " ")).tag(volume)
+                }
+            }
+            if game == .stone {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Level Select")
+                    DifficultyPicker(label: "Level Select difficulty", mode: Binding(
+                        get: { levelSelect ?? .normal },
+                        set: { choice in
+                            do {
+                                try choice.writeLevelSelect(in: game.saveFolder)
+                                levelSelect = choice
+                                error = nil
+                            } catch let failure { error = failure.localizedDescription }
+                        }
+                    )).labelsHidden().disabled(levelSelect == nil)
+                    Text("Applies to HP1’s Level Select menu. Story files keep their own difficulty.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
             }
             ForEach(1...6, id: \.self) { slot in
@@ -135,10 +154,6 @@ private struct DifficultySettings: View {
                     )).labelsHidden()
                 }
             }
-            if game == .stone {
-                Text("HP1’s built-in Level Select uses File 1’s difficulty and saves progress separately.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
             if let error { Text(error).foregroundStyle(.red) }
             Text("Hero and Auror make enemies more aggressive and reduce Chocolate Frog healing by 20% and 40%. Difficulty stays with the slot until you change it.")
                 .font(.footnote).foregroundStyle(.secondary)
@@ -146,6 +161,11 @@ private struct DifficultySettings: View {
         .task(id: game) {
             levels = [:]
             error = nil
+            levelSelect = nil
+            if game == .stone {
+                do { levelSelect = try GameDifficulty.levelSelect(in: game.saveFolder) }
+                catch let failure { error = failure.localizedDescription }
+            }
             for slot in 1...6 {
                 do { levels[slot] = try GameDifficulty.read(flag(slot)) }
                 catch let failure { error = failure.localizedDescription }

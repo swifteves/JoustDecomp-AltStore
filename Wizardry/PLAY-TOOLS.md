@@ -1,12 +1,12 @@
 # Wizardry play tools
 
-Open the controller icon on the shelf and expand **Button symbols** to see the actions for your installed games. Hold the gold wand and drag to aim, tap the up arrow to jump, or tap the flask in Chamber of Secrets to use a potion. The buttons and joystick use Liquid Glass on iOS 26 and later. Earlier versions use a translucent background.
+Open the controller icon on the shelf and expand **Button symbols** to see the actions for your installed games. Hold the gold wand and drag to aim, tap the up arrow to jump, or tap the flask in Chamber of Secrets to use a health potion or cycle spells in duels. The wind symbol in Philosopher’s Stone boosts the broom. The buttons and joystick use Liquid Glass on iOS 26 and later. Earlier versions use a translucent background.
 
 On iPhone or iPad, **tap once with three fingers** to pause the game and open settings. On Duo, use either panel. **Resume** applies your changes. **Collection** asks before leaving the game. The original Quit command also returns to the shelf. Leaving a game does not make a quick state.
 
 The tabs follow [Dusklight’s settings](https://github.com/TwilitRealm/dusklight/blob/main/src/dusk/ui/settings.cpp). Switches are independent. For example, you can turn on Super Jump and leave running speed, air control and debug mode alone.
 
-**Difficulty** is set per game and numbered file. Choose Normal, Hero or Auror using the controller icon on the shelf, or tap with three fingers and open **Game** during play on iPhone or iPad. Resetting session settings leaves the difficulty intact. See the [balance rules](README.md#difficulty).
+**Difficulty** is set per game and numbered file. Choose Normal, Hero or Auror using the controller icon on the shelf, or tap with three fingers and open **Game** during play on iPhone or iPad. HP1’s built-in **Level Select** has its own difficulty above File 1. You can also change it from **Game** while playing that slot. The **Levels** tab jumps to a map within your active slot and keeps its difficulty. Resetting session settings leaves the difficulty intact. See the [balance rules](README.md#difficulty).
 
 ## What each game offers
 

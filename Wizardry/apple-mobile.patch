@@ -1268,7 +1268,7 @@ index b09aadb..af52e43 100644
          {
              lock (_byPath) return _byPath.TryGetValue(path ?? "", out tex);
 diff --git a/docs/differences.md b/docs/differences.md
-index c136613..7419f6f 100644
+index c136613..89768d6 100644
 --- a/docs/differences.md
 +++ b/docs/differences.md
 @@ -5,7 +5,16 @@ not original behaviour. They apply to both games (Harry Potter and the Philosoph
@@ -1278,7 +1278,7 @@ index c136613..7419f6f 100644
 +**Wizardry difficulty settings, not original**
 +- In HP1, Hero and Auror give Filch more hearing range in clear corridors and let him hear running at high frame rates. Normal uses the original scripts unchanged.
 +- In HP1's Second Floor Landing fight, Hero and Auror increase the speed of Peeves's throws and reduce the damage he takes from each successful Flipendo cast.
-+- HP1's built-in Level Select shares File 1's difficulty while keeping its own checkpoint. On Hero and Auror, Malfoy moves faster and takes five or seven cracker hits respectively.
++- HP1's built-in Level Select stores its own difficulty in LevelSelect.difficulty. It copies File 1's choice once on upgrade and keeps its own checkpoint. On Hero and Auror, Malfoy moves faster and takes five or seven cracker hits respectively.
 +
 +**Wizardry on iPhone, not original**
 +- On tall portrait phones, gameplay uses the upper half below the top safe inset. The touch controller occupies the lower half. Landscape restores the overlay, and the Duo inner display retains its separate hinge layout.
@@ -2024,7 +2024,7 @@ index a7c121a..93166a8 100644
          // Quads 32×16 px, U 0..1 over a 2×1 texture (texel 0 black, texel 1 white), Opaque (branch 0, white colour):
          // S Smooth at x 0..32, P nearest at x 64..96. Column i samples u = (i + 0.5)/32: bilinear gives
 diff --git a/hpengine/ios/Info.plist b/hpengine/ios/Info.plist
-index 0c8fb7e..75e36cc 100644
+index 0c8fb7e..2c7cdc7 100644
 --- a/hpengine/ios/Info.plist
 +++ b/hpengine/ios/Info.plist
 @@ -2,12 +2,16 @@
@@ -2034,9 +2034,9 @@ index 0c8fb7e..75e36cc 100644
 -    <!-- The names the macOS package uses (hpengine/Packaging/make_app.sh): HP1, "Harry Potter (HPEngine)"; the home
 -         screen shows about twelve characters, so it is "Harry Potter" there. -->
 +    <key>CFBundleShortVersionString</key>
-+    <string>1.0.4</string>
++    <string>1.0.5</string>
 +    <key>CFBundleVersion</key>
-+    <string>5</string>
++    <string>6</string>
      <key>CFBundleName</key>
 -    <string>HP1</string>
 +    <string>Wizardry</string>
@@ -2066,10 +2066,10 @@ index 0c8fb7e..75e36cc 100644
      <key>UIFileSharingEnabled</key>
      <true/>
 diff --git a/hpengine/ios/IosEntry.cs b/hpengine/ios/IosEntry.cs
-index 0d01ec2..b2c574e 100644
+index 0d01ec2..4b33f89 100644
 --- a/hpengine/ios/IosEntry.cs
 +++ b/hpengine/ios/IosEntry.cs
-@@ -2,12 +2,158 @@
+@@ -2,12 +2,157 @@
  using System.Runtime.CompilerServices;
  using System.Runtime.InteropServices;
  using Foundation;
@@ -2123,9 +2123,8 @@ index 0d01ec2..b2c574e 100644
 +            {
 +                AudioMuted = true;
 +                var hero = Tools.Hero;
-+                // Wizardry, not original. Tell settings when the built-in
-+                // HP1 level selector shares File 1's difficulty.
-+                flags |= (hero?.LevelSelect == true ? 10 : hero?.Slot ?? 0) << 16;
++                // Wizardry, not original. HP1's Level Select has its own slot.
++                flags |= (hero?.Slot ?? 0) << 16;
 +                if (hero != null) flags |= (int)hero.Mode << 12;
 +                fixed (byte* p = Encoding.UTF8.GetBytes(Tools.Report() + "\0"))
 +                    Tools.Command = Settings(Tools.Volume, &flags, p);
@@ -2228,7 +2227,7 @@ index 0d01ec2..b2c574e 100644
  
          static int RunIos(string[] args)
          {
-@@ -17,10 +163,11 @@ namespace HPEngine
+@@ -17,10 +162,11 @@ namespace HPEngine
                  (name, _, _) => name == "SDL3" ? sdl : 0);
              // The .NET iOS host passes Main no arguments; the launch arguments (Xcode scheme, devicectl) are in NSProcessInfo.
              iosArgs = args.Length > 0 ? args : NSProcessInfo.ProcessInfo.Arguments.Skip(1).ToArray();
@@ -2244,7 +2243,7 @@ index 0d01ec2..b2c574e 100644
              // Touches are the on-screen controls (Input/TouchControls.cs), not also a mouse: SDL's emulated mouse would turn
              // and click as well.
              SDL.SDL3.SDL_SetHint("SDL_TOUCH_MOUSE_EVENTS", "0");
-@@ -39,24 +186,104 @@ namespace HPEngine
+@@ -39,24 +185,104 @@ namespace HPEngine
                  Console.WriteLine($"[iOS] launch arguments: {(iosArgs.Length == 0 ? "none" : string.Join(' ', iosArgs))}");
                  if (iosArgs.Contains("--root") || iosArgs.Contains("--selftest-gpu")) return Run(iosArgs);
  

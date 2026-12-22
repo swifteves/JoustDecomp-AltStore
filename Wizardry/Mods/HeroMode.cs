@@ -12,7 +12,8 @@ public enum Difficulty { Normal = 0, Hero = 1, Auror = 2 }
 public sealed partial class HeroMode
 {
     public int Slot { get; private set; }
-    public bool LevelSelect { get; private set; }
+    const int LevelSelectSlot = 10;
+    public bool LevelSelect => year == 1 && Slot == LevelSelectSlot;
     public Difficulty Mode { get; private set; }
     public bool Enabled => Mode != Difficulty.Normal;
     bool Auror => Mode == Difficulty.Auror;
@@ -31,10 +32,8 @@ public sealed partial class HeroMode
         var book = game.Runtime.ViewportConsole?.GetProp("menuBook") as UEObject;
         var picker = book?.GetProp("SlotPage") as UEObject;
         // FELevSelectPage uses zero-based slot 9, outside the six story files.
-        // Share File 1's difficulty marker only. Never redirect saves or loads.
         int raw = picker == null ? -1 : UEValue.ToInt(picker.GetProp("nSelectedSlot"));
-        LevelSelect = raw == 9;
-        int selected = LevelSelect ? 1 : raw + 1;
+        int selected = raw is >= 0 and <= 5 or 9 ? raw + 1 : 0;
         if (Slot != selected) Bind(1, selected, game.Natives.GameSaveDir);
     }
 
@@ -49,16 +48,31 @@ public sealed partial class HeroMode
     void Bind(int volume, int slot, string directory)
     {
         year = volume;
-        Slot = slot is >= 1 and <= 6 && !string.IsNullOrEmpty(directory) ? slot : 0;
-        flag = Slot == 0 ? null : Path.Combine(directory, $"Hero-{Slot}.on");
-        // Empty markers from the original Hero release remain Hero.
+        bool valid = slot is >= 1 and <= 6 || (volume == 1 && slot == LevelSelectSlot);
+        Slot = valid && !string.IsNullOrEmpty(directory) ? slot : 0;
+        flag = Slot == 0 ? null : Path.Combine(directory, LevelSelect ? "LevelSelect.difficulty" : $"Hero-{Slot}.on");
         Mode = Difficulty.Normal;
         if (flag == null) return;
         try
         {
-            var file = new FileInfo(flag);
+            if (LevelSelect && File.Exists(flag))
+            {
+                Mode = File.ReadAllText(flag) switch
+                {
+                    "auror" => Difficulty.Auror, "hero" => Difficulty.Hero, _ => Difficulty.Normal
+                };
+                return;
+            }
+            // Wizardry, not original. Snapshot the old shared setting once, before
+            // either File 1 or Level Select can be edited on an upgraded install.
+            var file = new FileInfo(LevelSelect ? Path.Combine(directory, "Hero-1.on") : flag);
             if (file.Exists)
-                Mode = file.Length == 5 && File.ReadAllText(flag) == "auror" ? Difficulty.Auror : Difficulty.Hero;
+                Mode = file.Length == 5 && File.ReadAllText(file.FullName) == "auror" ? Difficulty.Auror : Difficulty.Hero;
+            if (volume == 1 && (Slot == 1 || LevelSelect))
+            {
+                string path = Path.Combine(directory, "LevelSelect.difficulty");
+                if (!File.Exists(path)) WriteMarker(path, Mode.ToString().ToLowerInvariant());
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -70,19 +84,22 @@ public sealed partial class HeroMode
     {
         if (mode == Mode || flag == null) return;
         if (mode is < Difficulty.Normal or > Difficulty.Auror) throw new ArgumentOutOfRangeException(nameof(mode));
-        if (mode == Difficulty.Normal) File.Delete(flag);
-        else
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(flag));
-            string temp = flag + ".tmp";
-            try
-            {
-                File.WriteAllText(temp, mode == Difficulty.Auror ? "auror" : "");
-                File.Move(temp, flag, overwrite: true);
-            }
-            finally { File.Delete(temp); }
-        }
+        if (LevelSelect) WriteMarker(flag, mode.ToString().ToLowerInvariant());
+        else if (mode == Difficulty.Normal) File.Delete(flag);
+        else WriteMarker(flag, mode == Difficulty.Auror ? "auror" : "");
         Mode = mode;
+    }
+
+    static void WriteMarker(string path, string value)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        string temp = path + ".tmp";
+        try
+        {
+            File.WriteAllText(temp, value);
+            File.Move(temp, path, overwrite: true);
+        }
+        finally { File.Delete(temp); }
     }
 
     // Adjust only script reads of the original tuning. Never write scaled

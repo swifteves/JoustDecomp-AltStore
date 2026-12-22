@@ -107,7 +107,7 @@ static const int keys[] = {SDLK_ESCAPE, SDLK_RETURN, SDLK_SPACE, SDLK_A, -SDL_BU
         NSMutableArray *buttons = [NSMutableArray array];
         NSArray *titles = hp3 ? @[@"Menu",@"Map",@"Use",@"Walk",@"Jump",@"Cast"] :
                           hp2 ? @[@"Menu",@"Map",@"Skip",@"Potion",@"Jump",@"Cast"] :
-                                @[@"Menu",@"Look",@"Skip",@"Boost",@"Jump",@"Cast"];
+                                @[@"Menu",@"Look",@"Skip",@"Broom boost",@"Jump",@"Cast"];
         for (NSString *title in titles) {
             UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
             button.accessibilityLabel = title;
@@ -238,7 +238,7 @@ static const int keys[] = {SDLK_ESCAPE, SDLK_RETURN, SDLK_SPACE, SDLK_A, -SDL_BU
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         symbols = @{@"Menu":@"line.3.horizontal", @"Look":@"eye.fill", @"Map":@"map.fill",
-                    @"Skip":@"forward.end.fill", @"Use":@"hand.tap.fill", @"Boost":@"bolt.fill",
+                    @"Skip":@"forward.end.fill", @"Use":@"hand.tap.fill", @"Broom boost":@"wind",
                     @"Walk":@"figure.walk", @"Potion":@"flask.fill", @"Jump":@"arrow.up",
                     @"Cast":@"wand.and.stars"};
     });
