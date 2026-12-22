@@ -103,6 +103,16 @@
       "category": "games",
       "versions": [
         {
+          "version": "1.0.5",
+          "buildVersion": "6",
+          "date": "2026-12-22",
+          "localizedDescription": "HP1’s Level Select now has its own Normal, Hero or Auror setting. Find it above File 1 in Controls, or tap with three fingers during Level Select and open Game. It copies File 1’s difficulty once, then saves your choice separately. Wind marks HP1 broom boost and a flask marks HP2 health potions.",
+          "downloadURL": "https://github.com/swifteves/JoustDecomp-AltStore/releases/download/wizardry-v1.0.5/Wizardry-1.0.5.ipa",
+          "size": 26966787,
+          "sha256": "ec6970d90e40c39a2693a42c9f0bb30ca613bf4d39becfe8b0adcdedd2be9a2c",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "1.0.4",
           "buildVersion": "5",
           "date": "2026-12-22",
