@@ -29,5 +29,7 @@ run_scenario 2 Grandstaircase_hub
 run_scenario 2 Adv9Aragog
 run_scenario 2 Adv12Chamber
 run_scenario 3
+run_scenario 3 HP3_Ch2DraconiforsB DraconisForsStatue
+run_scenario 3 HP3_Ch2DraconiforsB LapiforsStatue
 run_scenario 3 HP3_InsideHub
 run_scenario 3 HP3_DementorBattle

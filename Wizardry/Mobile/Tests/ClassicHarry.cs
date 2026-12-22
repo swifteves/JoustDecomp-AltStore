@@ -8,7 +8,7 @@ try
 {
     string root = Path.GetFullPath("game3");
     string model = Path.Combine(scratch.FullName, "ClassicHarry.bin");
-    using (var old = new BinaryWriter(File.Create(model))) old.Write("HP2Harry/1");
+    using (var old = new BinaryWriter(File.Create(model))) old.Write("HP2Harry/2");
     PrepareOutfit.Ensure(Path.GetFullPath("game2"), root, model);
     Environment.SetEnvironmentVariable("POTTER_HP3_CLASSIC", model);
     var app = UEHp3Game.Start(root, "HP3_Ch3Glacius", _ => {}, 900, 600, saveDir: scratch.FullName);
@@ -25,7 +25,8 @@ try
         .Contains("HPCharacters_32.harry", StringComparison.OrdinalIgnoreCase) == true);
     var instance = UEHp3AnimNatives.SkeletalInstanceOf(harry, app.Map.Interp, "test");
     int jaw = Array.FindIndex(instance.Mesh.Bones1E0, b => b.Name00.Value == "Body__jaw");
-    foreach (string cue in new[] { "HryEmotes_35", "HryEmotes_21", "HryEmotes_39", "CompCommtsHry_25" })
+    var jumps = new HashSet<int>();
+    foreach (string cue in new[] { "HryEmotes_31", "HryEmotes_33", "HryEmotes_35", "HryEmotes_21", "HryEmotes_39", "CompCommtsHry_25" })
     {
         string path = "AllDialog.pc_hry_" + cue;
         var sound = audio.SoundOf(new UEResourceRef("Sound", "pc_hry_" + cue, path));
@@ -36,6 +37,13 @@ try
         bool speech = cue == "CompCommtsHry_25";
         if (replacement.Frames == 0 || replacement.Samples.SequenceEqual(original.Samples) != speech)
             throw new InvalidOperationException("Unexpected substitution for " + path);
+        // The three jump1..3 takeoffs are 149–171 ms, the longer exertions
+        // used previously are over 300 ms. Check every normal jump variation.
+        if (cue is "HryEmotes_31" or "HryEmotes_33" or "HryEmotes_35")
+        {
+            if (replacement.Frames * 5 > replacement.SampleRate || !jumps.Add(replacement.Frames))
+                throw new InvalidOperationException("Expected a distinct short HP2 takeoff for " + cue);
+        }
         if (!speech) continue;
 
         // Compare local rotations, so a moving head alone cannot pass.
@@ -51,7 +59,7 @@ try
         }
         lip.Stop(35 / 30d);
         if (angles.Count < 3) throw new InvalidOperationException("Harry's jaw did not animate");
-        Console.WriteLine($"PASS outfit upgrade, jump, landing, climb, unchanged dialogue and {angles.Count} jaw poses");
+        Console.WriteLine($"PASS outfit upgrade, three short takeoffs, landing, climb, unchanged dialogue and {angles.Count} jaw poses");
     }
 }
 finally

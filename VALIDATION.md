@@ -1,3 +1,18 @@
+# Wizardry 1.0.8 release checks
+
+On December 22, 2026, scripted tests activated both statues in HP3_Ch2DraconiforsB and checked left and right turns using the touch bindings and a simulated gamepad. The dragon flapped and the rabbit hopped. A separate test checked three short HP2 takeoffs, climbing, landing, unchanged spoken dialogue and jaw motion. These focused checks cover individual actions. Full challenge playthroughs remain untested.
+
+The public IPA passed strict signature verification. AltStore installation and re-signing remain untested.
+
+## SHA-256
+
+```
+20efcfed461e9e391362a15786b3cfcbc952795501c2bb5ba31f6ec258e49a4e  Wizardry-1.0.8.ipa
+1b7abe691f13e7f77eb2c3a4034443b9b14cf539d1a6fa9985812627348a0e39  Wizardry-1.0.8-source.tar.gz
+```
+
+---
+
 # Wizardry 1.0.7 release checks
 
 On December 22, 2026, all 18 scripted difficulty scenarios and 20 exported HPEngine test projects passed. Both HP1 Peeves fights required 4, 5 and 7 hits on Normal, Hero and Auror. HP2 projectile launch speed measured 400, 432 and 464 units per second. The HP3 hub test checked a follow-up attack and return to movement. Two 805-tick Glacius runs matched gameplay state with the model on and off. A separate upgrade test verified changed jump, landing and climb samples, unchanged speech and 22 distinct jaw poses during one spoken line. These checks cover specific scenes. Full playthroughs and subjective combat balance remain unverified.

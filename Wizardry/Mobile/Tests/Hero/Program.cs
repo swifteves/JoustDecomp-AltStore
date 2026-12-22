@@ -57,7 +57,68 @@ try
     UEObject Actor(string name) => (game != null ? game.Runtime.Actors.AsEnumerable() :
         app!.Map.Objects.Values.AsEnumerable()).First(x => x?.Class?.Name.ToString() == name);
 
-    if (scenario == "HP3_InsideHub")
+    if (scenario == "HP3_Ch2DraconiforsB")
+    {
+        var map = app!.Map;
+        var keys = new HashSet<string>();
+        var mouse = new Queue<UEInput.DIMouseData>();
+        UEInput.GamepadState pad = default;
+        map.Level.Input.MobileControls = true;
+        map.BindInputDevice(keys.Contains, mouse.TryDequeue);
+        map.BindGamepad((out UEInput.GamepadState state) => { state = pad; return true; });
+        void Key(string key, bool held)
+        {
+            if (held) keys.Add(key); else keys.Remove(key);
+            map.CauseInputEvent(UEInput.KeyIndex(key), held ? UEInput.InputAction.Press : UEInput.InputAction.Release, 0);
+        }
+        var statue = Actor(args[2]);
+        bool dragon = args[2] == "DraconisForsStatue";
+        var cls = UEClassRegistry.Shared.Find("HGame", args[2].Replace("Statue", "Spell"));
+        var spell = map.Level.SpawnActor(cls, UEInterpreter.AsVector3(statue.GetProp("Location")), default, player, player, true);
+        Call(statue, "OnHandleSpell", spell, default(UEVector), player);
+        Step(55);
+        var creature = Player();
+        Check(creature.Class.Name.ToString() == (dragon ? "AviforPawn" : "LapiforPawn"), "Creature possession failed");
+        int Yaw() => UEInterpreter.AsRotator(creature.GetProp("Rotation")).Yaw;
+        int Turn(bool right, bool physical)
+        {
+            string key = right ? "D" : "A";
+            int before = Yaw();
+            if (physical) pad.LeftX = right ? short.MaxValue : short.MinValue;
+            else Key(key, true);
+            Step(18);
+            int delta = unchecked((short)(Yaw() - before));
+            if (physical) pad.LeftX = 0;
+            else Key(key, false);
+            Console.WriteLine($"{args[2]} {(physical ? "pad" : "touch")} {key} turn {delta}");
+            Step(30);
+            return delta;
+        }
+        if (!dragon)
+        {
+            var pc = (UEObject)map.Viewport.GetProp("Actor");
+            for (int i = 0; i < 130 && !UEInterpreter.ToBool(pc.GetProp("bTurnToAlternatePawnRot")); i++) Step(1);
+            Check(UEInterpreter.ToBool(pc.GetProp("bTurnToAlternatePawnRot")), "Rabbit did not enter idle fidget");
+        }
+        Check(Turn(true, false) > 0 && Turn(false, false) < 0, "Touch stick failed to steer");
+        // Exercise simultaneous movement and turning. The idle rabbit
+        // otherwise picks a random fidget direction after three seconds.
+        var start = UEInterpreter.AsVector3(creature.GetProp("Location"));
+        Key("W", true);
+        if (dragon) mouse.Enqueue(new() { Ofs = 0xd, Data = 128 });
+        Step(8);
+        var moving = UEInterpreter.AsVector3(creature.GetProp("Location"));
+        Check(dragon ? moving.z > start.z : (moving - start).magnitude > 0, "Creature did not flap or hop");
+        Check(Turn(true, true) > 0 && Turn(false, true) < 0, "Gamepad failed to steer");
+        Key("W", false);
+        if (dragon) mouse.Enqueue(new() { Ofs = 0xd, Data = 0 });
+        Step(1);
+        var end = UEInterpreter.AsVector3(creature.GetProp("Location"));
+        Check((end - start).magnitude > 10, "No forward movement while steering");
+        Check(!map.Level.Input.IsDown("D") && !map.Level.Input.IsDown("A"), "Stick did not release");
+        Console.WriteLine($"PASS {args[2]} touch and controller turns");
+    }
+    else if (scenario == "HP3_InsideHub")
     {
         hero.Set(Difficulty.Auror);
         var foe = Actor("Peeves");

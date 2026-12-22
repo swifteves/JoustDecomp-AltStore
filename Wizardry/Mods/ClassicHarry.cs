@@ -11,7 +11,7 @@ namespace HP1.Core;
 
 internal sealed class ClassicHarry
 {
-    internal const string Version = "HP2Harry/2";
+    internal const string Version = "HP2Harry/3";
     // Exact HPDialog cue numbers only. Never replace a spoken line or spell.
     internal static readonly Dictionary<int, string> Actions = new()
     {
@@ -19,13 +19,15 @@ internal sealed class ClassicHarry
         [9] = "Hry_edgewobble", [11] = "Hry_edgewobble", [13] = "Hry_edgewobble",
         [15] = "Hry_fall_100rev2", [17] = "Hry_fall_100rev3", [19] = "falldeep2",
         [21] = "landing1", [23] = "landing2", [25] = "landing3", [27] = "landing4",
-        [29] = "Hry_jump01", [31] = "Hry_jump02", [33] = "Hry_jump03", [35] = "Hry_jump04",
+        // Normal takeoff selects 31, 33 or 35. Use the three short jumps,
+        // keeping the longer grunts for ledges and pulling.
+        [29] = "jump1", [31] = "jump1", [33] = "jump2", [35] = "jump3",
         [37] = "EmotiveHarry_a_pullup6", [39] = "EmotiveHarry5_b_pullup6",
         [41] = "EmotiveHarry5_a_pullup5", [43] = "pull_up3",
         [63] = "EmotiveHarry_a_pullup6", [65] = "EmotiveHarry5_b_pullup6", [67] = "pull_up3",
         [69] = "EmotiveHarry_a_pullup5", [71] = "EmotiveHarry5_a_pullup5", [73] = "pull_up3",
         [96] = "oof1", [98] = "oof2",
-        [100] = "Hry_jump01", [102] = "Hry_jump02", [104] = "Hry_jump03", [106] = "Hry_jump04",
+        [100] = "jump1", [102] = "jump2", [104] = "jump3", [106] = "jump1",
         [108] = "landing5", [110] = "landing2", [112] = "landing3"
     };
     readonly Dictionary<string, UEPcm> clips = new();
@@ -76,7 +78,7 @@ internal sealed class ClassicHarry
             if (!valid) throw new InvalidDataException("Incompatible HP2 outfit or HP3 skeleton");
         }
         string version = r.ReadString();
-        Check((version == Version || version == "HP2Harry/1") && r.ReadInt32() == mesh.Bones1E0.Length);
+        Check((version is Version or "HP2Harry/2" or "HP2Harry/1") && r.ReadInt32() == mesh.Bones1E0.Length);
         foreach (var bone in mesh.Bones1E0)
             Check(r.ReadString().Equals(bone.Name00.Value, StringComparison.OrdinalIgnoreCase));
         int count = r.ReadInt32();
@@ -143,7 +145,7 @@ internal sealed class ClassicHarry
                 Mips = new[] { pixels }
             });
         }
-        if (version == Version)
+        if (version is Version or "HP2Harry/2")
         {
             int sounds = r.ReadInt32();
             Check(sounds >= 0 && sounds <= Actions.Count);
@@ -151,10 +153,13 @@ internal sealed class ClassicHarry
             {
                 string name = r.ReadString();
                 int rate = r.ReadInt32(), frames = r.ReadInt32();
-                Check(Actions.ContainsValue(name) && rate is >= 8000 and <= 48000 && frames is > 0 and <= 220500);
+                // A v2 outfit can still be used without HP2 installed. Omit
+                // its old jump clips so the original HP3 takeoff plays instead.
+                bool obsolete = version == "HP2Harry/2" && name is "Hry_jump01" or "Hry_jump02" or "Hry_jump03" or "Hry_jump04";
+                Check((obsolete || Actions.ContainsValue(name)) && rate is >= 8000 and <= 48000 && frames is > 0 and <= 220500);
                 var samples = new short[frames];
                 r.BaseStream.ReadExactly(System.Runtime.InteropServices.MemoryMarshal.AsBytes(samples.AsSpan()));
-                clips.Add(name, new UEPcm { SampleRate = rate, Channels = 1, Samples = samples });
+                if (!obsolete) clips.Add(name, new UEPcm { SampleRate = rate, Channels = 1, Samples = samples });
             }
         }
         Check(r.BaseStream.Position == r.BaseStream.Length);

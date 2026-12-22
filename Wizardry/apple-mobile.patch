@@ -1045,10 +1045,44 @@ index cda1752..95392c9 100644
              float sens = UEValue.AsFloat(ctl.GetProp("MenuMouseSens"));
              if (sens == 0f) return;
 diff --git a/HP1.Core/Runtime/World/UEInput.cs b/HP1.Core/Runtime/World/UEInput.cs
-index 72e4d82..9355a20 100644
+index 72e4d82..52512e1 100644
 --- a/HP1.Core/Runtime/World/UEInput.cs
 +++ b/HP1.Core/Runtime/World/UEInput.cs
-@@ -379,11 +379,27 @@ namespace HP1.UEScript
+@@ -164,10 +164,33 @@ namespace HP1.UEScript
+             if (pawn?.Class is null) return;
+             if (delta != -1f && _down.Count > 0)   // no key held: the Hold pass calls nothing (and the key table is not needed)
+             {
++                // Wizardry, not original. The dragon and rabbit ignore grounded
++                // strafing. Resolve stick directions on each hold so possession
++                // changes never leave a synthetic turn key pressed.
++                var creature = UEGameProfile.Current.Game == UEEdition.Game.HP3 &&
++                    pawn.CurrentStateName is "PlayerFlapping" or "PlayerHopping" ? pawn.GetProp("Pawn") as UEObject : null;
++                bool steer = (pawn.CurrentStateName, creature?.Class?.Name.ToString()) is
++                    ("PlayerFlapping", "AviforPawn") or ("PlayerHopping", "LapiforPawn");
+                 // Hold in key-index order 0..254 (Engine.dll.c:52583-52587), through Process (the binding table).
+                 foreach (string key in KeyNamesByIndex())
+                     if (_down.Contains(key) && TryGetDispatchBinding(key, out string command))
++                    {
++                        if (steer && (key is "Joy15" or "Joy16" || (MobileControls && key is "A" or "D")))
++                        {
++                            string turn = command.Equals("StrafeLeft", StringComparison.OrdinalIgnoreCase) ? "TurnLeft" :
++                                command.Equals("StrafeRight", StringComparison.OrdinalIgnoreCase) ? "TurnRight" : null;
++                            if (turn != null)
++                            {
++                                command = turn;
++                                // Lapifors picks a random facing during its idle animation.
++                                // A deliberate turn takes priority, just like starting a hop.
++                                if (pawn.CurrentStateName == "PlayerHopping" && creature.CurrentStateName == "StateIdle" &&
++                                    UEInterpreter.ToBool(pawn.GetProp("bTurnToAlternatePawnRot")))
++                                    pawn.Props["bTurnToAlternatePawnRot"] = false;
++                            }
++                        }
+                         ExecInputCommands(interp, pawn, command, InputAction.Hold, delta);
++                    }
+             }
+             // fld 20.0f; fdiv dword [dt] (or fld 0.0f): the quotient stays in st(0) at PC64; per property fld st(0);
+             // fmul dword [prop]; fstp dword [prop] (0x103a5de7..0x103a5e3d): the scale is never rounded to float.
+@@ -379,11 +402,27 @@ namespace HP1.UEScript
              _padConnected = _gamepad is not null && _padRead;   // improvement D-75: pad defaults end after the releases
          }
  
@@ -1076,7 +1110,7 @@ index 72e4d82..9355a20 100644
          }
  
          // UInput::ResetInput in full: the table and CPF_Input properties zeroed (ResetAll), then Viewport->UpdateInput(1)
-@@ -423,6 +439,7 @@ namespace HP1.UEScript
+@@ -423,6 +462,7 @@ namespace HP1.UEScript
          // The answer per (class, name): a function of the class chain (CanonicalSuper through the catalogue) and the
          // declarations, which change only with the catalogue (UEClassRegistry.Generation). The bindings run their
          // commands every tick (UEInput.Exec), and each walked the chain's fields.
@@ -1345,10 +1379,10 @@ index b09aadb..af52e43 100644
          {
              lock (_byPath) return _byPath.TryGetValue(path ?? "", out tex);
 diff --git a/docs/differences.md b/docs/differences.md
-index c136613..6557859 100644
+index c136613..9218841 100644
 --- a/docs/differences.md
 +++ b/docs/differences.md
-@@ -5,7 +5,16 @@ not original behaviour. They apply to both games (Harry Potter and the Philosoph
+@@ -5,7 +5,17 @@ not original behaviour. They apply to both games (Harry Potter and the Philosoph
  HP2) unless a bullet says otherwise; a bullet marked *HP1 only* fixes something HP2's own code already does right or does
  not have.
  
@@ -1361,7 +1395,8 @@ index c136613..6557859 100644
 +- On tall portrait phones, gameplay uses the upper half below the top safe inset. The touch controller occupies the lower half. Landscape restores the overlay, and the Duo inner display retains its separate hinge layout.
 +
  **Harry Potter 3 (Prisoner of Azkaban), all not original**
-+- Wizardry's optional HP2 school uniform follows the HP3 skeleton, with the HP2 idle grip on the free hand and HP3 speech tracks on the jaw, lip and mouth corners. Selected action sounds come from the local HP2 installation. Dialogue, gameplay and saves stay with HP3.
++- Wizardry's optional HP2 school uniform follows the HP3 skeleton, with the HP2 idle grip on the free hand and HP3 speech tracks on the jaw, lip and mouth corners. Selected action sounds come from the local HP2 installation, including the three short jump clips for takeoff. Dialogue, gameplay and saves stay with HP3.
++- While controlling a Draconifors dragon or Lapifors rabbit, the touch stick and default gamepad stick use TurnLeft and TurnRight. Steering interrupts the rabbit’s random idle facing. Student controls keep strafing.
  - Display: Hor+ wide view; menus, loading screens and movies 4:3 with bars; HUD at one scale on wide screens; live
    Alt+Enter and window resizing; the mouse captured in a window; Brightness / Contrast / Gamma also windowed; Interface
    Size; anisotropic filtering; 44.1 kHz mixer; menu tiles clamped inside their texture; HUD shadow text one screen pixel off.
@@ -2101,7 +2136,7 @@ index a7c121a..93166a8 100644
          // Quads 32×16 px, U 0..1 over a 2×1 texture (texel 0 black, texel 1 white), Opaque (branch 0, white colour):
          // S Smooth at x 0..32, P nearest at x 64..96. Column i samples u = (i + 0.5)/32: bilinear gives
 diff --git a/hpengine/ios/Info.plist b/hpengine/ios/Info.plist
-index 0c8fb7e..f45fb1f 100644
+index 0c8fb7e..d14dd22 100644
 --- a/hpengine/ios/Info.plist
 +++ b/hpengine/ios/Info.plist
 @@ -2,12 +2,16 @@
@@ -2111,9 +2146,9 @@ index 0c8fb7e..f45fb1f 100644
 -    <!-- The names the macOS package uses (hpengine/Packaging/make_app.sh): HP1, "Harry Potter (HPEngine)"; the home
 -         screen shows about twelve characters, so it is "Harry Potter" there. -->
 +    <key>CFBundleShortVersionString</key>
-+    <string>1.0.7</string>
++    <string>1.0.8</string>
 +    <key>CFBundleVersion</key>
-+    <string>8</string>
++    <string>9</string>
      <key>CFBundleName</key>
 -    <string>HP1</string>
 +    <string>Wizardry</string>
