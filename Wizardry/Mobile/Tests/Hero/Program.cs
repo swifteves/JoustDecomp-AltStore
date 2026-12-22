@@ -57,14 +57,31 @@ try
     UEObject Actor(string name) => (game != null ? game.Runtime.Actors.AsEnumerable() :
         app!.Map.Objects.Values.AsEnumerable()).First(x => x?.Class?.Name.ToString() == name);
 
-    if (scenario is "Lev_Tut3b" or "Lev3_Lumos")
+    if (scenario == "HP3_InsideHub")
+    {
+        hero.Set(Difficulty.Auror);
+        var foe = Actor("Peeves");
+        int Attack()
+        {
+            vm.EnterState(foe, "stateAttack", "Begin");
+            int ticks = 0;
+            while (foe.CurrentStateName == "stateAttack" && ++ticks < 210) Step(1);
+            Check(foe.CurrentStateName == "stateMove", "Peeves stuck in attack");
+            return ticks;
+        }
+        int single = Attack();
+        Check(single > 0 && Attack() == single && Math.Abs(Attack() - 2 * single) <= 2 && Attack() == single,
+            "Expected single, single, double, single attacks");
+        Console.WriteLine($"PASS HP3 Auror Peeves follow-up and return to movement ({single} ticks per attack)");
+    }
+    else if (scenario is "Lev_Tut3b" or "Lev3_Lumos")
     {
         var mode = Enum.Parse<Difficulty>(args[2]);
         hero.Set(mode);
         var foe = Actor("tut3Peeves");
         var wand = (UEObject)foe.GetProp("Weapon");
         var spell = new UEObject { Class = UEClassRegistry.Shared.Find("HPBase", "spellFlip"), Interp = vm };
-        int tier = scenario == "Lev_Tut3b" ? (int)mode : 0;
+        int tier = (int)mode;
         int hits = new[] { 4, 5, 7 }[tier];
         if (scenario == "Lev_Tut3b")
         {
@@ -75,6 +92,29 @@ try
             Check(Math.Abs(velocity.magnitude - (400 + 50 * tier)) < 1, "Wrong Peeves launch speed");
             Check(UEValue.AsFloat(shot.GetProp("Speed")) == 400, "Stored projectile speed changed");
             Console.WriteLine($"PASS {mode} Peeves throw speed {velocity.magnitude}");
+            var originalLife = player.GetProp("lifePotions");
+            // Count complete windups even if a projectile hits scenery at spawn.
+            for (int attack = 1; attack <= 6; attack++)
+            {
+                // The target stands still for six volleys. Keep this timing test independent of damage.
+                player.Props["lifePotions"] = 10000f;
+                vm.EnterState(foe, "throwing", "Begin");
+                int windups = 0;
+                bool winding = false;
+                for (int t = 0; t < 150 && foe.CurrentStateName == "throwing"; t++)
+                {
+                    // These forced attacks omit the patrol route that normally turns Peeves toward Harry.
+                    if (foe.StateFrame?.LatentState == LatentRunState.TurnTo)
+                        foe.Props["Rotation"] = foe.GetProp("DesiredRotation");
+                    Step(1);
+                    bool next = foe.GetProp("AnimSequence")?.ToString() == "throwobject1";
+                    if (!winding && next) windups++;
+                    winding = next;
+                }
+                bool extra = mode == Difficulty.Hero && attack == 5 || mode == Difficulty.Auror && attack % 3 == 0;
+                Check(foe.CurrentStateName == "patrol" && windups == (extra ? 2 : 1), $"Peeves attack {attack}, {windups} windups, {foe.CurrentStateName}, {player.CurrentStateName} hp={player.GetProp("lifePotions")} {foe.StateFrame?.LatentState} {foe.GetProp("AnimSequence")}");
+            }
+            player.Props["lifePotions"] = originalLife;
         }
         var dispatcher = game!.Runtime.Actors.First(x => x?.Class?.Name.ToString() == "Dispatcher"
             && x.GetProp("Tag")?.ToString() == foe.GetProp("Event")?.ToString());

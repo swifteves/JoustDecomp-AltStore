@@ -295,7 +295,7 @@ index 173bed2..9b51a5a 100644
          // Counts execContext / execClassContext steps on None (GProperty = GPropAddr = NULL, the member skipped). A static
          // array element reads it around its array operand: a None context there leaves execArrayElement no property.
 diff --git a/HP1.Core/Runtime/VM/UENativesCore.cs b/HP1.Core/Runtime/VM/UENativesCore.cs
-index 8a798c4..6f611d3 100644
+index 8a798c4..6cc1cef 100644
 --- a/HP1.Core/Runtime/VM/UENativesCore.cs
 +++ b/HP1.Core/Runtime/VM/UENativesCore.cs
 @@ -1408,7 +1408,7 @@ namespace HP1.UEScript
@@ -307,6 +307,17 @@ index 8a798c4..6f611d3 100644
                  return null;
              });
              // Original: Engine.dll ?execSetTimer@AActor@@QAEXAAUFFrame@@QAX@Z [HP3 0x104d1770]
+@@ -1470,6 +1470,10 @@ namespace HP1.UEScript
+                 string label = NameOf(args.Length > 1 ? args[1] : null);
+                 if (string.IsNullOrEmpty(state) || string.Equals(state, "None", StringComparison.OrdinalIgnoreCase))
+                     state = args.Length > 0 && args[0] is not null ? null : current;
++                // Wizardry, not original. Replay Peeves's own attack once at
++                // its exit, with the normal aim, animation and interruption rules.
++                if (ReferenceEquals(frame, self?.StateFrame) && interp.Hero.RepeatThrow(self, state) &&
++                    interp.GotoLabel(self, "Begin")) return null;
+                 var result = UEInterpreter.GotoStateResult.Success;
+                 if (!string.Equals(state ?? "", current ?? "", StringComparison.OrdinalIgnoreCase))
+                     result = interp.GotoStateCore(self, state, label);
 diff --git a/HP1.Core/Runtime/VM/UEPortScriptOverrides.cs b/HP1.Core/Runtime/VM/UEPortScriptOverrides.cs
 index 6552827..6d9039b 100644
 --- a/HP1.Core/Runtime/VM/UEPortScriptOverrides.cs
@@ -621,7 +632,7 @@ index 1348737..b0a8d08 100644
          sealed class ClassOffset : IEqualityComparer<(UClass C, int O)>
          {
 diff --git a/HP1.Core/Runtime/World/UEHp3AnimNatives.cs b/HP1.Core/Runtime/World/UEHp3AnimNatives.cs
-index 75c7513..2f354fd 100644
+index 75c7513..70c2842 100644
 --- a/HP1.Core/Runtime/World/UEHp3AnimNatives.cs
 +++ b/HP1.Core/Runtime/World/UEHp3AnimNatives.cs
 @@ -65,6 +65,7 @@ namespace HP1.UEScript
@@ -632,6 +643,19 @@ index 75c7513..2f354fd 100644
          static readonly ConditionalWeakTable<object, IUE2MeshInstance> SharedInstance = new();
          // The actor's instance as it stands (none made): the journal's "#M" lines (runtime_poc HeadlessHp3Level.AnimState).
          public static UE2SkeletalMeshInstance ExistingSkeletalInstance(UEObject a) => MeshInstance.TryGetValue(a, out var i) ? i as UE2SkeletalMeshInstance : null;
+@@ -554,7 +555,11 @@ namespace HP1.UEScript
+             object Play(UEInterpreter interp, UEFrame frame, object[] args, int loop)
+             {
+                 UEObject a = Self(frame);
+-                PlayAnim(a, IntOr(Arg(args, 3), DefCh(a)), Name(Arg(args, 0)), FloatOr(Arg(args, 1), UEValue.AsFloat(a.GetProp("fDefaultAnimRate"))),
++                // Wizardry, not original. Only Peeves's post-stun recovery changes.
++                var sequence = Name(Arg(args, 0));
++                float rate = FloatOr(Arg(args, 1), UEValue.AsFloat(a.GetProp("fDefaultAnimRate")));
++                if (interp.Hero.Enabled) rate = interp.Hero.PeevesAnimation(a, sequence.Value, rate);
++                PlayAnim(a, IntOr(Arg(args, 3), DefCh(a)), sequence, rate,
+                          FloatOr(Arg(args, 2), UEValue.AsFloat(a.GetProp("fDefaultTweenTime"))), loop, interp);
+                 return null;
+             }
 diff --git a/HP1.Core/Runtime/World/UEHp3Assets.cs b/HP1.Core/Runtime/World/UEHp3Assets.cs
 index a272bb2..9268668 100644
 --- a/HP1.Core/Runtime/World/UEHp3Assets.cs
@@ -680,7 +704,7 @@ index a272bb2..9268668 100644
          public static bool MadeByLinker(UEObject o, out string path, out uint flags, out bool subobject)
          {
 diff --git a/HP1.Core/Runtime/World/UEHp3Audio.cs b/HP1.Core/Runtime/World/UEHp3Audio.cs
-index b64b5f4..8f45188 100644
+index b64b5f4..e371746 100644
 --- a/HP1.Core/Runtime/World/UEHp3Audio.cs
 +++ b/HP1.Core/Runtime/World/UEHp3Audio.cs
 @@ -47,11 +47,19 @@ namespace HP1.UEScript
@@ -713,6 +737,17 @@ index b64b5f4..8f45188 100644
              if (!s.RegisterFails) s.Length = package is null ? UEHp3Sound.GetDuration(path) : UEHp3Sound.GetDuration(path, package, export);
              return _sounds[path] = s;
          }
+@@ -166,7 +174,9 @@ namespace HP1.UEScript
+         public UEPcm Pcm(string path) => PcmDecoder(path)?.Invoke();
+         // ... in two parts (UEHp3Sound.PcmDecoder): what Core holds is read now, on Core's side; the returned decode reads nothing
+         // of Core's and may run on another thread. Null: no such sound.
+-        public Func<UEPcm> PcmDecoder(string path) => _movieWav.TryGetValue(path, out byte[] wav) ? () => UESoundPcm.Decode(wav, "WAV", "HP3 movie sound " + path)
++        // Wizardry, not original. Substitute PCM only, preserving scripted timing and lip tracks.
++        public Func<UEPcm> PcmDecoder(string path) => HP1.Core.ClassicHarry.ActionSound(path) is { } clip ? () => clip
++            : _movieWav.TryGetValue(path, out byte[] wav) ? () => UESoundPcm.Decode(wav, "WAV", "HP3 movie sound " + path)
+             : _where.TryGetValue(path, out var w) ? UEHp3Sound.PcmDecoder(path, w.Package, w.Export) : null;
+ 
+         // A movie's soundtrack (FBinkMovie's constructor, UEHp3Movie): a new USound of the transient package, NAME_None, FileType
 diff --git a/HP1.Core/Runtime/World/UEHp3Boot.cs b/HP1.Core/Runtime/World/UEHp3Boot.cs
 index e9e4bef..1c3a482 100644
 --- a/HP1.Core/Runtime/World/UEHp3Boot.cs
@@ -1049,6 +1084,19 @@ index 72e4d82..9355a20 100644
          static readonly Dictionary<(UClass, string), UProperty> _inputPropOf = new(InputPropKeyComparer.Instance);
          static int _inputPropGen = -1;
          sealed class InputPropKeyComparer : IEqualityComparer<(UClass, string)>
+diff --git a/HP1.Core/Runtime/World/UELevelRuntime.AnimNatives.cs b/HP1.Core/Runtime/World/UELevelRuntime.AnimNatives.cs
+index 08f845f..85376ca 100644
+--- a/HP1.Core/Runtime/World/UELevelRuntime.AnimNatives.cs
++++ b/HP1.Core/Runtime/World/UELevelRuntime.AnimNatives.cs
+@@ -36,6 +36,8 @@ namespace HP1.UEScript
+             // execPlayAnim defaults: Rate = 1.0 (0x10409e54), TweenTime = −1.0
+             // (0x10409e78) — i.e. a 0.5 s tween (TweenRate = 2), not an instant one.
+             float rate = AnimFloatArg(args, 1, 1f);
++            // Wizardry, not original. Shorten Peeves's combat taunts.
++            rate = interp.Hero.PeevesAnimation(self, name, rate);
+             float tweenTime = AnimFloatArg(args, 2, -1f);
+             if (!found && !clear) return null;   // miss: shipped skips the block
+             // The name 'None' GOES THROUGH THE WRITES. Shipped entry condition is
 diff --git a/HP1.Core/Runtime/World/UELevelRuntime.Animation.cs b/HP1.Core/Runtime/World/UELevelRuntime.Animation.cs
 index 1d62485..01bde5b 100644
 --- a/HP1.Core/Runtime/World/UELevelRuntime.Animation.cs
@@ -1156,6 +1204,20 @@ index 56b5a95..54007e2 100644
          }
  
          // Bone index + subtree span for a skeletal mesh actor. Resolved from the
+diff --git a/HP1.Core/Runtime/World/UELevelRuntime.Physics.cs b/HP1.Core/Runtime/World/UELevelRuntime.Physics.cs
+index cfa02d2..2122e95 100644
+--- a/HP1.Core/Runtime/World/UELevelRuntime.Physics.cs
++++ b/HP1.Core/Runtime/World/UELevelRuntime.Physics.cs
+@@ -243,7 +243,8 @@ namespace HP1.UEScript
+             Vector3 zoneVelocity = UEInterpreter.AsVector3(zone.GetProp(PK.ZoneVelocity));
+             Vector3 accelDir = acceleration.sqrMagnitude > 0f ? acceleration.normalized : Vector3.zero;
+             UEPawnMovement.CalcVelocity(actor, accelDir, dt,
+-                UEInterpreter.AsFloat(actor.GetProp(PK.AirSpeed)),
++                // Wizardry, not original. Peeves patrol speed only.
++                interp.Hero.PatrolSpeed(actor, UEInterpreter.AsFloat(actor.GetProp(PK.AirSpeed))),
+                 UEInterpreter.AsFloat(zone.GetProp(PK.ZoneFluidFriction)),
+                 bFluid: true, bBrake: false, bBuoyant: false);
+ 
 diff --git a/HP1.Core/Runtime/World/UELevelRuntime.SaveGame.cs b/HP1.Core/Runtime/World/UELevelRuntime.SaveGame.cs
 index c768908..d8c8c85 100644
 --- a/HP1.Core/Runtime/World/UELevelRuntime.SaveGame.cs
@@ -1283,7 +1345,7 @@ index b09aadb..af52e43 100644
          {
              lock (_byPath) return _byPath.TryGetValue(path ?? "", out tex);
 diff --git a/docs/differences.md b/docs/differences.md
-index c136613..ca1164b 100644
+index c136613..6557859 100644
 --- a/docs/differences.md
 +++ b/docs/differences.md
 @@ -5,7 +5,16 @@ not original behaviour. They apply to both games (Harry Potter and the Philosoph
@@ -1292,14 +1354,14 @@ index c136613..ca1164b 100644
  
 +**Wizardry difficulty settings, not original**
 +- In HP1, Hero and Auror give Filch more hearing range in clear corridors and let him hear running at high frame rates. Normal uses the original scripts unchanged.
-+- In HP1's Second Floor Landing fight, Hero and Auror increase the speed of Peeves's throws and reduce the damage he takes from each successful Flipendo cast.
++- Hero and Auror speed up Peeves's movement and shorten combat pauses as the fights progress across all three games. HP1's Second Floor Landing and Lumos fights use faster throws and require five or seven Flipendo hits. HP1 and HP3 add one more windup and throw every fifth or third completed attack. HP2 keeps its existing volleys.
 +- HP1's built-in Level Select stores its own difficulty in LevelSelect.difficulty. It copies File 1's choice once on upgrade and keeps its own checkpoint. On Hero and Auror, Malfoy moves faster and takes five or seven cracker hits respectively. On Auror he recovers twice as fast after a volley and during the pause before changing direction. His windup, volley count, fuses and hit reactions are unchanged.
 +
 +**Wizardry on iPhone, not original**
 +- On tall portrait phones, gameplay uses the upper half below the top safe inset. The touch controller occupies the lower half. Landscape restores the overlay, and the Duo inner display retains its separate hinge layout.
 +
  **Harry Potter 3 (Prisoner of Azkaban), all not original**
-+- The Mac collection offers an optional HP2 school uniform model for Harry. It follows the HP3 skeleton and leaves the original gameplay mesh, animations and saves in place.
++- Wizardry's optional HP2 school uniform follows the HP3 skeleton, with the HP2 idle grip on the free hand and HP3 speech tracks on the jaw, lip and mouth corners. Selected action sounds come from the local HP2 installation. Dialogue, gameplay and saves stay with HP3.
  - Display: Hor+ wide view; menus, loading screens and movies 4:3 with bars; HUD at one scale on wide screens; live
    Alt+Enter and window resizing; the mouse captured in a window; Brightness / Contrast / Gamma also windowed; Interface
    Size; anisotropic filtering; 44.1 kHz mixer; menu tiles clamped inside their texture; HUD shadow text one screen pixel off.
@@ -2039,7 +2101,7 @@ index a7c121a..93166a8 100644
          // Quads 32×16 px, U 0..1 over a 2×1 texture (texel 0 black, texel 1 white), Opaque (branch 0, white colour):
          // S Smooth at x 0..32, P nearest at x 64..96. Column i samples u = (i + 0.5)/32: bilinear gives
 diff --git a/hpengine/ios/Info.plist b/hpengine/ios/Info.plist
-index 0c8fb7e..1454f5c 100644
+index 0c8fb7e..f45fb1f 100644
 --- a/hpengine/ios/Info.plist
 +++ b/hpengine/ios/Info.plist
 @@ -2,12 +2,16 @@
@@ -2049,9 +2111,9 @@ index 0c8fb7e..1454f5c 100644
 -    <!-- The names the macOS package uses (hpengine/Packaging/make_app.sh): HP1, "Harry Potter (HPEngine)"; the home
 -         screen shows about twelve characters, so it is "Harry Potter" there. -->
 +    <key>CFBundleShortVersionString</key>
-+    <string>1.0.6</string>
++    <string>1.0.7</string>
 +    <key>CFBundleVersion</key>
-+    <string>7</string>
++    <string>8</string>
      <key>CFBundleName</key>
 -    <string>HP1</string>
 +    <string>Wizardry</string>

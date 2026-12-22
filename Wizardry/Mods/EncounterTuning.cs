@@ -15,6 +15,7 @@ public sealed partial class HeroMode
     static readonly Factors Keener = new(1.1f, 1.18f);
     static readonly Factors Tougher = new(0.90f, 0.80f);
     static readonly Factors DracoStrafe = new(1.12f, 1.25f);
+    static readonly Factors PeevesFlight = new(1.10f, 1.22f);
 
     // Look up the property first. Most VM reads never need a class lookup.
     sealed class Rules : Dictionary<string, Dictionary<string, Factors>>
@@ -78,6 +79,7 @@ public sealed partial class HeroMode
             // Leave the interpolated base speeds and cracker fuses alone.
             { "BossRailMove", "MoveSpeed", DracoStrafe },
             { "Peeves", "HitDamage", Tougher },
+            { "Peeves", "AirSpeed", PeevesFlight },
             // Keep the web anchors, health phase boundaries and final blow intact.
             { "Aragog", "damageVulnerable", Tougher },
             { "Aragog", "timeBetweenAttacks", Sooner },
@@ -97,6 +99,7 @@ public sealed partial class HeroMode
             { "SalamanderBase", "fTimeBeforeRespawnMander", Sooner },
             { "Poxie FlyingBook Dixie", "fRockThrowAnimRate", Faster },
             { "Peeves", "ProjectileInaccuracy", Sooner },
+            { "Peeves", "fMoveSpeedMin fMoveSpeedMax", PeevesFlight },
             { "Peeves", "StunnedTime", ShorterWindow },
             // Faster replacement pages, same maximum and companion behaviour.
             { "MonsterBook", "TimeBetweenPageSpawnsStart TimeBetweenPageSpawnsEnd", Sooner },
@@ -111,25 +114,74 @@ public sealed partial class HeroMode
     // follow-through and the breath before changing direction on Auror.
     internal float RecoveryRate(UEObject actor, string sequence, float rate)
     {
-        if (year != 1 || !Auror || actor.Class?.Name.ToString() != "BossRailMove") return rate;
-        return (actor.CurrentStateName, sequence) switch
+        return (year, actor.CurrentStateName, sequence) switch
         {
-            ("throwing", "throw") or ("ShortWait", "breath") => rate * 2f,
+            (1, "throwing", "throw") or (1, "ShortWait", "breath")
+                when Auror && actor.Class?.Name.ToString() == "BossRailMove" => rate * 2f,
+            (1, "throwing", "throwobject2") or (1, "shot", "Hit")
+                when IsCastlePeeves(actor) => rate / PeevesPause(actor),
+            (2, "stateHitBySpell", "prefly") when actor.Class?.Name.ToString() == "Peeves" => rate / PeevesPause(actor),
             _ => rate
         };
     }
 
-    // The Lumos encounter uses the same class but has its own scripted exit.
-    static bool SecondFloorLanding(UEInterpreter vm) =>
-        vm.Natives is UEGameEngineNatives engine &&
-        string.Equals(System.IO.Path.GetFileNameWithoutExtension(engine.Runtime.LoadedMapPath),
-            "Lev_Tut3b", StringComparison.OrdinalIgnoreCase);
+    // Wizardry, not original. Speed up relocation, never camera attacks,
+    // cutscene paths, the finishing animation or the companion spell window.
+    static bool IsCastlePeeves(UEObject actor) =>
+        actor.Class?.Name.ToString() is "tut3Peeves" or "tut1Peeves" or "hub4Peeves";
+
+    internal float PatrolSpeed(UEObject actor, float speed) =>
+        year == 1 && Enabled && actor.CurrentStateName is "patrol" or "obspatrol" && IsCastlePeeves(actor)
+            ? speed * (Auror ? PeevesFlight.Auror : PeevesFlight.Hero) : speed;
+
+    float PeevesPause(UEObject actor)
+    {
+        float progress = year switch
+        {
+            1 => 1 - UEValue.AsFloat(actor.GetProp("hitCount")) / 4f,
+            2 => 1 - UEValue.AsFloat(actor.GetProp("Health")) / 100f,
+            _ => UEValue.ToInt(actor.GetProp("CurrentWave")) / (float)Math.Max(1, UEValue.ToInt(actor.GetProp("NumArmorWaves")) - 1)
+        };
+        return 1f - (Auror ? 0.30f : 0.15f) - Math.Clamp(progress, 0, 1) * (Auror ? 0.10f : 0.05f);
+    }
+
+    internal float PeevesAnimation(UEObject actor, string sequence, float rate)
+    {
+        if (!Enabled) return rate;
+        if (year == 1 && actor.CurrentStateName == "attackHarry" && sequence is "look" or "scheming" && IsCastlePeeves(actor))
+            return rate / PeevesPause(actor);
+        if (year == 3 && actor.CurrentStateName == "stateRecover" && sequence == "RictuRecover" &&
+            actor.Class?.Name.ToString() == "Peeves") return rate / PeevesPause(actor);
+        return rate;
+    }
+
+    // Only repeat a completed throw. A hit, a cutscene or a defeat always
+    // interrupts normally. HP2 already throws two or three times in a row.
+    sealed class Volley { public int Attacks; public bool FollowUp; }
+    readonly System.Runtime.CompilerServices.ConditionalWeakTable<UEObject, Volley> volleys = new();
+
+    internal bool RepeatThrow(UEObject actor, string next)
+    {
+        if (!Enabled || actor == null) return false;
+        if (year == 1 && actor.CurrentStateName == "throwing" && next == "patrol" &&
+            actor.Class?.Name.ToString() == "tut3Peeves" && UEValue.AsFloat(actor.GetProp("hitCount")) > 0 ||
+            year == 3 && actor.CurrentStateName == "stateAttack" && next == "stateMove" &&
+            actor.Class?.Name.ToString() == "Peeves" && UEValue.ToInt(actor.GetProp("CurrentWave")) < UEValue.ToInt(actor.GetProp("NumArmorWaves")))
+        {
+            var volley = volleys.GetValue(actor, _ => new Volley());
+            if (volley.FollowUp) { volley.FollowUp = false; return false; }
+            if (++volley.Attacks < (Auror ? 3 : 5)) return false;
+            volley.Attacks = 0;
+            return volley.FollowUp = true;
+        }
+        return false;
+    }
 
     // Wizardry difficulty tuning, not original. Keep the four-point health
     // scale used by the HUD and the script's zero-health victory check.
     internal static object PeevesHit(UEInterpreter vm, UEObject self, object[] args, Func<object> original)
     {
-        if (!vm.Hero.Enabled || !SecondFloorLanding(vm) || self.GetProp("hitCount") is not float before ||
+        if (!vm.Hero.Enabled || self.GetProp("hitCount") is not float before ||
             before <= 0 || self.CurrentStateName == "dieing") return original();
         object result = original();
         // Only adjust a hit accepted by the retail spell handler. Patrol
@@ -185,6 +237,11 @@ public sealed partial class HeroMode
     internal float CombatWait(UEObject actor, float seconds)
     {
         if (!Enabled || actor?.Class == null || seconds < 0.2f || seconds > 6f) return seconds;
+        if (year == 1 && actor.CurrentStateName == "Taunt" && IsCastlePeeves(actor) ||
+            year == 2 && actor.Class.Name.ToString() == "Peeves" &&
+                (actor.CurrentStateName == "stateTormentHarry" || actor.CurrentStateName is "stateAnnoyHarry" or "stateHitHarryLots" && seconds == 0.3f) ||
+            year == 3 && actor.CurrentStateName == "statePause" && actor.Class.Name.ToString() == "Peeves")
+            return seconds * PeevesPause(actor);
         bool adjust = (year, actor.Class.Name.ToString(), actor.CurrentStateName) switch
         {
             (1, "tut1Peeves" or "hub4Peeves" or "h2barron", "Taunt" or "attackCamera") => true,

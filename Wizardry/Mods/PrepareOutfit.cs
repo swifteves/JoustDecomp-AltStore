@@ -11,10 +11,14 @@ public static class PrepareOutfit
 {
     public static void Ensure(string hp2, string hp3, string output)
     {
-        if (File.Exists(output)) return;
+        if (File.Exists(output))
+        {
+            using var reader = new BinaryReader(File.OpenRead(output));
+            if (reader.ReadString() == ClassicHarry.Version) return;
+        }
         Directory.CreateDirectory(Path.GetDirectoryName(output));
         string temp = output + ".tmp";
-        try { Build(hp2, hp3, temp); File.Move(temp, output); }
+        try { Build(hp2, hp3, temp); File.Move(temp, output, overwrite: true); }
         finally { File.Delete(temp); }
     }
 
@@ -25,8 +29,9 @@ public static class PrepareOutfit
             models.ClassName(e) == "SkeletalMesh" && e.Name.Equals("skHarryMesh", StringComparison.OrdinalIgnoreCase)));
         var source = new UETextureSource(hp2);
         var textures = mesh.MaterialTextureIndex.Select(i => source.Get(mesh.TexturePath[i])).ToArray();
-        var open = models.ReadAnimation(models.Exports.Single(e =>
-            models.ClassName(e) == "Animation" && e.Name == "skHarryAnims"))["eye_open"].Movement;
+        var animations = models.ReadAnimation(models.Exports.Single(e =>
+            models.ClassName(e) == "Animation" && e.Name == "skHarryAnims"));
+        var actions = ReadActions(hp2);
         UEHp3Boot.LoadSystem(hp3);
         var package = new UEPackageReader(Path.Combine(hp3, "Animations", "HPCharacters_32.ukx"));
         var target = ((UEHp3SkeletalMeshAsset)UEHp3Assets.MeshResolver(hp3, package).Mesh(
@@ -53,23 +58,33 @@ public static class PrepareOutfit
 
         // The exported HP2 reference pose is mid-blink. HP3 has no matching eyelid
         // tracks. Bake the final eye_open key before merging those weights into Head.
-        var opened = new UE2SkeletalMesh { Bones1E0 = reference.Bones1E0.ToArray() };
-        var lids = new HashSet<int>();
-        foreach (string name in new[] { "eye_lft_bot_1", "eye_rt_bot_1", "eye_lft_top_1", "eye_rt_top_1" })
+        // HP2's free hand uses three finger chains with no palm weights.
+        // Pose them together in HP2's Idle grip and attach them to HP3's wrist.
+        var pose = new UE2SkeletalMesh { Bones1E0 = reference.Bones1E0.ToArray() };
+        var baked = new HashSet<int>();
+        void Bake(string name, string sequence, bool last)
         {
+            var movement = animations[sequence].Movement;
             int i = Array.FindIndex(mesh.Bones, b => b.Name == name);
-            int j = Array.FindIndex(open.RefBones, b => b.Name == name);
-            var track = open.Tracks[open.BoneIndices[j]];
-            ref var bone = ref opened.Bones1E0[i];
-            track.DecodeQuaternion(track.QuaternionCount - 1, out bone.Float08, out bone.Float0C, out bone.Float10, out bone.Float14);
-            var position = track.DecodePosition(track.PositionCount - 1);
-            bone.Float18 = position.x; bone.Float1C = position.y; bone.Float20 = position.z;
-            lids.Add(i);
+            int j = Array.FindIndex(movement.RefBones, b => b.Name == name);
+            int index = movement.BoneIndices.Length == 0 ? j : (int)movement.BoneIndices[j];
+            var track = movement.Tracks[index];
+            ref var bone = ref pose.Bones1E0[i];
+            track.DecodeQuaternion(last ? track.QuaternionCount - 1 : 0, out bone.Float08, out bone.Float0C, out bone.Float10, out bone.Float14);
+            if (track.PositionCount > 0)
+            {
+                var position = track.DecodePosition(last ? track.PositionCount - 1 : 0);
+                bone.Float18 = position.x; bone.Float1C = position.y; bone.Float20 = position.z;
+            }
+            baked.Add(i);
         }
-        var eyePose = UE2SkeletalSkin.RefPoseInverse(opened).Select(c => UE2SkeletalSkin.PivotInverse(c)).ToArray();
+        foreach (string name in new[] { "eye_lft_bot_1", "eye_rt_bot_1", "eye_lft_top_1", "eye_rt_top_1" })
+            Bake(name, "eye_open", true);
+        foreach (string joint in new[] { "0", "01", "1", "11", "2", "21" })
+            Bake("bip01 L Finger" + joint, "Idle", false);
+        var posed = UE2SkeletalSkin.RefPoseInverse(pose).Select(c => UE2SkeletalSkin.PivotInverse(c)).ToArray();
 
-        // Bind to the HP3 pose. Use hand and heel landmarks to account for the
-        // wider stance. Keep the head, glasses and facial vertices together.
+        // HP3's original speech tracks now deform HP2's jaw, upper lip and corners.
         var links = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
             ["bip01 Pelvis"] = "root",
@@ -77,21 +92,23 @@ public static class PrepareOutfit
             ["bip01 Spine1"] = "midSpine",
             ["bip01 Spine2"] = "topSpine",
             ["bip01 Neck"] = "Neck",
-            ["bip01 Head"] = "Head"
+            ["bip01 Head"] = "Head",
+            ["jaw_bone"] = "_jaw",
+            ["upperlip_0"] = "_OrbicularisOrisTop",
+            ["leftcorner_0"] = "_ZygomaticLeft",
+            ["rtcorner_0"] = "_ZygomaticRight",
+            ["bip01 R Finger0"] = "rThumb",
+            ["bip01 R Finger01"] = "RThumbBot",
+            ["bip01 R Finger1"] = "rFingerMidTop",
+            ["bip01 R Finger11"] = "RFingerMidMid",
+            ["bip01 R Finger2"] = "RFingerBackTop",
+            ["bip01 R Finger21"] = "RFingerBackMid"
         };
         foreach (var (side, chain) in new[] { ("L", "1"), ("R", "2") })
         {
             string p = "bip01 " + side + " ";
             links[p + "Clavicle"] = side + "Clav"; links[p + "UpperArm"] = side + "Shoulder";
             links[p + "Forearm"] = side + "Elbow"; links[p + "Hand"] = side + "Hand";
-            // HP2 has two joints per finger. Use the corresponding HP3 knuckles
-            // so the fist can close around HP3's wand during a cast.
-            links[p + "Finger0"] = side == "L" ? "lThumbTop" : "rThumb";
-            links[p + "Finger01"] = side + "ThumbBot";
-            links[p + "Finger1"] = side == "L" ? "lFingerMid" : "rFingerMidTop";
-            links[p + "Finger11"] = side + "FingerMidMid";
-            links[p + "Finger2"] = side + "FingerBackTop";
-            links[p + "Finger21"] = side + "FingerBackMid";
             links[p + "Thigh"] = side + "Hip"; links[p + "Calf"] = side + "Knee";
             links[p + "Foot"] = side + "Heel"; links[p + "Toe0"] = side + "Ball";
             for (int k = 0; k < 5; k++)
@@ -130,10 +147,10 @@ public static class PrepareOutfit
                 if (tail) { Add(id, weight / 2); Add(ids["Body_" + dest.Replace("lbSide", "rbSide")], weight - weight / 2); }
                 else Add(id, weight);
                 UEVector point = mesh.Points[v];
-                if (lids.Contains(b))
+                if (baked.Contains(b))
                 {
                     var local = UE2Math.TransformVectorBy(point, inverse[b]) + inverse[b].Origin;
-                    point = UE2Math.TransformVectorBy(local, eyePose[b]) + eyePose[b].Origin;
+                    point = UE2Math.TransformVectorBy(local, posed[b]) + posed[b].Origin;
                 }
                 UEVector pos = ConvertPoint(point);
                 // Align the legs with the more widely spaced HP3 feet. The bind heel is at
@@ -141,7 +158,7 @@ public static class PrepareOutfit
                 if (dest.EndsWith("Heel") || dest.EndsWith("Ball") || dest.EndsWith("Knee") || dest.EndsWith("Hip"))
                     pos.x = bind[id].x + ConvertPoint(mesh.Points[v] - hp2Bind[anchor]).x;
                 if (dest.Contains("Finger") || dest.Contains("Thumb") || dest.EndsWith("Hand") || dest.EndsWith("Elbow") || dest.EndsWith("Shoulder"))
-                    pos = bind[id] + ConvertPoint(mesh.Points[v] - hp2Bind[anchor]);
+                    pos = bind[id] + ConvertPoint(point - hp2Bind[anchor]);
                 points[v] += pos * weight;
                 sums[v] += weight;
             }
@@ -165,7 +182,7 @@ public static class PrepareOutfit
             foreach (int j in new[] { 0, 2, 1 }) list.Add(checked((ushort)mesh.FaceWedges[f * 3 + j]));
         }
         using var writer = new BinaryWriter(File.Create(output));
-        writer.Write("HP2Harry/1");
+        writer.Write(ClassicHarry.Version);
         writer.Write(bones.Length);
         foreach (var bone in bones) writer.Write(bone.Name00.Value);
         writer.Write(mesh.WedgePoint.Length);
@@ -200,6 +217,36 @@ public static class PrepareOutfit
                 writer.Write((byte)(masked && pixel == 0 ? 0 : 255));
             }
         }
-        Console.WriteLine($"Prepared {mesh.Name}: {points.Length} points, {mesh.FaceMaterial.Length} triangles, {textures.Length} materials, {weights.SelectMany(w => w.Keys).Distinct().Count()} HP3 bones.");
+        writer.Write(actions.Count);
+        foreach (var (name, pcm) in actions)
+        {
+            writer.Write(name);
+            writer.Write(pcm.SampleRate);
+            writer.Write(pcm.Frames);
+            writer.Write(System.Runtime.InteropServices.MemoryMarshal.AsBytes(pcm.Samples.AsSpan()));
+        }
+        Console.WriteLine($"Prepared {mesh.Name}: {points.Length} points, {mesh.FaceMaterial.Length} triangles, {textures.Length} materials, {weights.SelectMany(w => w.Keys).Distinct().Count()} HP3 bones, {actions.Count} action sounds.");
+    }
+
+    // Not original. Convert only the local HP2 emotes, before starting HP3.
+    static Dictionary<string, UEPcm> ReadActions(string root)
+    {
+        var clips = new Dictionary<string, UEPcm>();
+        var previous = UEGameProfile.Current;
+        try
+        {
+            UEGameProfile.Current = UEGameProfile.HP2;
+            var catalog = new UESoundCatalog();
+            catalog.SetSource(root);
+            foreach (var name in ClassicHarry.Actions.Values.Distinct())
+            {
+                var path = "HPSounds.Har_Emotes." + name;
+                if (!catalog.Exists(path)) continue;
+                var pcm = catalog.LoadPcm(path);
+                if (pcm.Channels == 1 && pcm.Frames is > 0 and <= 220500) clips.Add(name, pcm);
+            }
+        }
+        finally { UEGameProfile.Current = previous; }
+        return clips;
     }
 }

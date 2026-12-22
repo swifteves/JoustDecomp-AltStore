@@ -112,8 +112,12 @@ public sealed partial class HeroMode
         {
             case "Speed" when year == 1 && actor.Class?.Name.ToString() == "spellpeevesthrow":
                 if (value is float speed && actor.GetProp("Instigator") is UEObject caster &&
-                    caster.Class?.Name.ToString() == "tut3Peeves" && SecondFloorLanding(vm))
+                    IsCastlePeeves(caster))
                     return speed * (Auror ? 1.25f : 1.125f);
+                break;
+            case "Speed" when year == 2 && actor.Class?.Name.ToString() == "spellEcto":
+                if (value is float ecto && actor.GetProp("Instigator") is UEObject source &&
+                    source.Class?.Name.ToString() == "Peeves") return ecto * (Auror ? Faster.Auror : Faster.Hero);
                 break;
             case "IsMoving" when year == 1 && frame.Object?.Class?.Name.ToString() == "SneakFilch":
                 // Only Filch gets the high-refresh fallback. Leave the shared cloak flag alone.

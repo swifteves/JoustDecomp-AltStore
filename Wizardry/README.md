@@ -32,12 +32,18 @@ Open the **controller** on the shelf, select a game and choose **Normal**, **Her
 | HP1 Malfoy movement speed | Original | +12% | +25% |
 | HP1 Malfoy recovery after the last cracker in a volley | About 1 second | About 1 second | About half a second |
 | HP1 Malfoy pause before changing direction | About 1.1 seconds | About 1.1 seconds | About 0.6 seconds |
-| HP1 Second Floor Landing Peeves, successful Flipendo hits | 4 | 5 | 7 |
-| HP1 Second Floor Landing Peeves, throw speed | 400 | 450 | 500 |
+| HP1 Second Floor Landing and Lumos Peeves, successful Flipendo hits | 4 | 5 | 7 |
+| HP1 Second Floor Landing and Lumos Peeves, throw speed | 400 | 450 | 500 |
+| HP1 and HP3 Peeves, extra throw | None | Every fifth completed attack | Every third completed attack |
+| HP2 Peeves, successful hits | 5 | 6 | 7 |
+| Peeves movement speed during selected combat moves | Original | +10% | +22% |
+| Peeves combat pauses and recovery, selected states | Original | 15–20% shorter | 30–40% shorter |
 | HP1 Filch hearing on stone and wood, in game units | 192 | 336 | 432 |
 | HP1 Filch hearing on carpet, in game units | 64 | 144 | 192 |
 | HP2 Aragog clean weak-point hits | 7 | 8 | 9 |
 | HP2 damage dealt to duelling opponents on solid hits | 100% | About 85% | About 75% |
+
+Peeves spends less time pausing as each fight progresses. HP1 and HP3 replay his full attack for the follow-up so you can see the windup and interrupt him. HP2 keeps its own multi-shot volleys. The HP3 armor waves retain their original counts.
 
 In both HP1 stealth levels, Filch can hear running at high frame rates on Hero and Auror. The extra hearing range requires a clear path and a height difference of at most 96 units. You can wait under the cloak for his patrol to pass or take the quieter carpet route. His chase speed and capture rules are unchanged.
 
@@ -69,7 +75,9 @@ On Mac use WASD, left click to cast, right click to jump, Tab for the map, Enter
 
 The Prisoner of Azkaban cover opens **Prisoner of Azkaban** on Mac. The installed PC files live in **game3**. HP3 keeps its own settings, logs and saves under **HP3Data/HPEngineData**. Move with WASD, cast with left click, jump with Space and use Enter to skip a scene.
 
-Switch on **Use HP2 Harry in Prisoner of Azkaban** before launching the Prisoner of Azkaban cover to try the experimental model. Switch it off and relaunch to restore HP3 Harry. The switch starts off and remembers your choice. The model replaces Harry’s school uniform mesh and textures, including in scenes that use the same mesh. It follows HP3’s skeleton and keeps HP3’s wand, collisions and game logic. Other costumes and the HUD stay as shipped. The converter applies the last frame of HP2’s eye_open animation to the eyelids before attaching them to the head. The eyes stay open. Blinking and lip animation are not yet supported. Some poses can clip.
+Switch on **Use HP2 Harry in Prisoner of Azkaban** before launching the Prisoner of Azkaban cover to try the experimental model. Switch it off and relaunch to restore HP3 Harry. The switch starts off and remembers your choice. The model replaces Harry’s school uniform mesh and textures, including in scenes that use the same mesh. It follows HP3’s skeleton and keeps HP3’s wand, collisions and game logic. Other costumes and the HUD stay as shipped. The converter applies the last frame of HP2’s eye_open animation to the eyelids before attaching them to the head. The eyes stay open. The free fingers keep their HP2 idle pose while the wrist moves. HP3 speech tracks drive the jaw, lip and mouth corners. The optional swap also uses HP2 sounds for jumps, landings, climbing, pulling, slips, falls, impacts and fainting. Spoken lines, incantations and unmatched sounds stay with HP3. Some poses can clip.
+
+Keep HP2 and HP3 installed for the first launch after upgrading. Wizardry rebuilds the cached outfit locally. If only the older cached outfit is available, you can still use it until you import HP2 again.
 
 The development IPA is for your provisioned iPhones and iPads. Install **Wizardry.ipa** through Xcode’s Devices and Simulators window. The app appears as **Wizardry**. Update in place to preserve existing saves. Deleting the app also deletes local saves. Keep the IPA and game data private.
 
@@ -91,6 +99,7 @@ The touchscreen stick uses the PC Up/Down actions and HP2’s spare F13/F14 keys
 * The Duo failed while sorting sprites during Lev_Tut1.CutScene2. The iOS build includes drawing-order metadata in HP1.spritekeys. This works on updates without replacing Documents/game. To reproduce the regression test, extract a private HP1 ZIP to a scratch directory. Run `dotnet run -c Release --file Mobile/Tests/Tutorial.cs -- /path/to/scratch/game /path/to/HPEngine.app/HP1.spritekeys`. The test crosses the trigger, checks that the scene finishes and confirms player control. Omit the table argument to reproduce the original missing Engine.dll error.
 * For HP3 input, run `dotnet run -c Release --file Mobile/Tests/HP3Bindings.cs -- /path/to/Retail3/System` on a case-sensitive volume with the original lowercase `defuser.ini`. A case-insensitive Mac volume masks the error that left the phone with zero gameplay bindings. The English edition loads 38, including all 12 touch inputs.
 * To check the Glacius save, run `dotnet run -c Release --file Mobile/Tests/HP3Save.cs -- /path/to/Retail3 /path/to/Save0.hp1sav`. It loads a temporary copy through the in-game menu, then checks forward movement while jumping, camera and pause.
+* Run `dotnet run --file Mobile/Tests/ClassicHarry.cs` to check the outfit upgrade, HP2 action sounds, unchanged HP3 dialogue and jaw movement in a temporary directory.
 * Run `Mods/test.sh` on Mac to play the same Glacius sequence with both model settings in hidden Metal windows, compare game state and save screenshots to a fresh folder under build. The test uses isolated settings and saves.
 * On a physical iPhone Duo, the signed build loaded Startup and then Lev_Tut1 with the native controls attached. The same session played the storybook, loaded Lev_Tut1 again, finished the castle sequence and reached player control. To reproduce the initial test from Xcode, set launch arguments `--map Startup --warm 45 --probe-exec-at "31:open Lev_Tut1"`. This preloads the tutorial while the front end is active. Clear the arguments to test the normal Play flow.
 * For a full hardware check, start HP1 from Play and let the storybook finish. Fold and flatten while holding Cast, try both panels for aiming, trace a spell on the upper panel and reload a new save after restarting the app.

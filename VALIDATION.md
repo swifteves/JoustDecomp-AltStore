@@ -1,3 +1,18 @@
+# Wizardry 1.0.7 release checks
+
+On December 22, 2026, all 18 scripted difficulty scenarios and 20 exported HPEngine test projects passed. Both HP1 Peeves fights required 4, 5 and 7 hits on Normal, Hero and Auror. HP2 projectile launch speed measured 400, 432 and 464 units per second. The HP3 hub test checked a follow-up attack and return to movement. Two 805-tick Glacius runs matched gameplay state with the model on and off. A separate upgrade test verified changed jump, landing and climb samples, unchanged speech and 22 distinct jaw poses during one spoken line. These checks cover specific scenes. Full playthroughs and subjective combat balance remain unverified.
+
+The public IPA passed strict signature verification. AltStore installation and re-signing remain untested.
+
+## SHA-256
+
+```
+2d224c155fb3beb02a9276595ad7a17a4a084ffbc3a765db3939e575cae7261e  Wizardry-1.0.7.ipa
+19fc42980f2e75e99f120c9885b77af20cf0f0a8f7a3440598a5cf625043cf04  Wizardry-1.0.7-source.tar.gz
+```
+
+---
+
 # Wizardry 1.0.6 release checks
 
 On December 22, 2026, a scripted HP1 test measured Draco’s starting speed at 200, 224 and 250 units per second on Normal, Hero and Auror. At 30, 60 and 120 Hz on Auror, the two-cracker volley retained its opening windup and both throws. Draco resumed patrol 0.48–0.50 seconds after the last release. In a separate test with a copied checkpoint, controlled positions and two-shot volleys, seven returned crackers triggered victory. A single-shot test at the same distance let Draco move clear. All 15 difficulty scenarios and 20 HPEngine test projects passed. Full playthroughs remain untested.

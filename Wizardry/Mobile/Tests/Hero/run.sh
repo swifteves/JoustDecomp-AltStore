@@ -17,6 +17,8 @@ run_scenario 1
 run_scenario 1 Lev_Tut3b Normal
 run_scenario 1 Lev_Tut3b Hero
 run_scenario 1 Lev_Tut3b Auror
+run_scenario 1 Lev3_Lumos Normal
+run_scenario 1 Lev3_Lumos Hero
 run_scenario 1 Lev3_Lumos Auror
 run_scenario 1 Lev4_Sneak
 run_scenario 1 Lev4_Sneak2
@@ -27,4 +29,5 @@ run_scenario 2 Grandstaircase_hub
 run_scenario 2 Adv9Aragog
 run_scenario 2 Adv12Chamber
 run_scenario 3
+run_scenario 3 HP3_InsideHub
 run_scenario 3 HP3_DementorBattle
