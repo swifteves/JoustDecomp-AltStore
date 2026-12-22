@@ -30,6 +30,8 @@ Open the **controller** on the shelf, select a game and choose **Normal**, **Her
 | Selected attack delays | Original | −8% | −16% |
 | HP1 Malfoy cracker hits to win | 3 | 5 | 7 |
 | HP1 Malfoy movement speed | Original | +12% | +25% |
+| HP1 Malfoy recovery after the last cracker in a volley | About 1 second | About 1 second | About half a second |
+| HP1 Malfoy pause before changing direction | About 1.1 seconds | About 1.1 seconds | About 0.6 seconds |
 | HP1 Second Floor Landing Peeves, successful Flipendo hits | 4 | 5 | 7 |
 | HP1 Second Floor Landing Peeves, throw speed | 400 | 450 | 500 |
 | HP1 Filch hearing on stone and wood, in game units | 192 | 336 | 432 |

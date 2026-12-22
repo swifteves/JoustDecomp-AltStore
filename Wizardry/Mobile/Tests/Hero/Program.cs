@@ -305,6 +305,56 @@ try
         }
         Console.WriteLine("PASS HP1 independent Level Select migration and Normal/Hero/Auror round trips");
         Check(UEValue.ToInt(page.GetProp("nSelectedSlot")) == 9, "Level Select checkpoint redirected");
+        // Exercise the real throw, end-of-animation wait and lateral patrol.
+        // Keep the target far enough away to avoid the scripted braking zone.
+        var start = UEInterpreter.AsVector3(boss.GetProp("vClosestPointOnRail"));
+        start.z = UEInterpreter.AsVector3(boss.GetProp("Location")).z;
+        boss.Props["iNumHits"] = 0;
+        var target = ((UEObject)boss.GetProp("RailEnd1")).GetProp("Location");
+        void MeasurePatrol(Difficulty difficulty, int fps)
+        {
+            hero.Set(difficulty);
+            int WaitForPatrol(string state)
+            {
+                vm.EnterState(boss, state, "Begin");
+                int ticks = 0, release = 0, lastRelease = 0;
+                while (boss.CurrentStateName != "PatrolForHarry" && ticks < 3 * fps)
+                {
+                    game.Tick(1, 1f / fps);
+                    ticks++;
+                    int count = UEValue.ToInt(boss.GetProp("ProjectileCount"));
+                    if (release == 0 && count == 1) release = ticks;
+                    if (lastRelease == 0 && count == 2) lastRelease = ticks;
+                }
+                Check(boss.CurrentStateName == "PatrolForHarry", "Draco failed to resume patrol");
+                if (state == "throwing")
+                {
+                    Check(Math.Abs(release - 0.3f * fps) <= 2, "Cracker windup changed");
+                    Check(lastRelease > release && UEValue.ToInt(boss.GetProp("ProjectileCount")) == 2, "Lost second cracker");
+                    return ticks - lastRelease;
+                }
+                return ticks;
+            }
+            boss.Props["Location"] = start;
+            boss.Props["ThrowNInARow"] = 1;
+            boss.Props["ProjectileCount"] = 0;
+            float recovery = (float)WaitForPatrol("throwing") / fps;
+            float pause = (float)WaitForPatrol("ShortWait") / fps;
+            boss.Props["vMoveTo"] = target;
+            game.Tick(1, 1f / fps);
+            float speed = (UEInterpreter.AsVector3(boss.GetProp("Location")) - start).magnitude * fps;
+            Console.WriteLine($"HP1 Draco {difficulty} {fps} Hz, recovery {recovery:F2}s, pause {pause:F2}s, speed {speed:F1}");
+            Check(UEValue.ToInt(boss.GetProp("iNumHits")) == 0, "Stray cracker interrupted the timing test");
+            Check(Math.Abs(speed - new[] { 200, 224, 250 }[(int)difficulty]) < 1, "Wrong Draco patrol speed");
+            Check(UEValue.AsFloat(boss.GetProp("MoveSpeed")) == 200, "Stored patrol speed changed");
+            bool fast = difficulty == Difficulty.Auror;
+            Check(Math.Abs(recovery - (fast ? 0.48f : 0.97f)) < 0.08f, "Wrong Draco volley timing");
+            Check(Math.Abs(pause - (fast ? 0.55f : 1.1f)) < 0.08f, "Wrong Draco direction change");
+        }
+        foreach (var mode in modes) MeasurePatrol(mode, 30);
+        MeasurePatrol(Difficulty.Auror, 60);
+        MeasurePatrol(Difficulty.Auror, 120);
+        Console.WriteLine("PASS HP1 Draco patrol, two-cracker volley and direction change");
         boss.Props["iNumHits"] = 0;
         for (int i=1; i<=7; i++)
         {

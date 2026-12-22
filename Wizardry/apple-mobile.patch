@@ -1049,6 +1049,21 @@ index 72e4d82..9355a20 100644
          static readonly Dictionary<(UClass, string), UProperty> _inputPropOf = new(InputPropKeyComparer.Instance);
          static int _inputPropGen = -1;
          sealed class InputPropKeyComparer : IEqualityComparer<(UClass, string)>
+diff --git a/HP1.Core/Runtime/World/UELevelRuntime.Animation.cs b/HP1.Core/Runtime/World/UELevelRuntime.Animation.cs
+index 1d62485..01bde5b 100644
+--- a/HP1.Core/Runtime/World/UELevelRuntime.Animation.cs
++++ b/HP1.Core/Runtime/World/UELevelRuntime.Animation.cs
+@@ -193,6 +193,10 @@ namespace HP1.UEScript
+                 animRate = UEInterpreter.AsFloat(actor.GetProp(PK.AnimRate));
+                 if (AnimZero(animRate)) continue;   // pure tween: back to the head checks (0x103b3abf, C3)
+ 
++                // Wizardry, not original. Scale recovery only during the scripted
++                // wait. Keep the stored rate intact across saves and mode changes.
++                if (actor.StateFrame?.LatentState == LatentRunState.FinishAnim && interp.Hero.Enabled)
++                    animRate = interp.Hero.RecoveryRate(actor, sequenceName, animRate);
+                 float to = AnimFrameAdvance(from, animRate, UEInterpreter.AsFloat(actor.GetProp(PK.AnimMinRate)),
+                     UEInterpreter.AsVector3(animator.GetProp(PK.Velocity)), elapsed);
+                 actor.Props["AnimFrame"] = to;
 diff --git a/HP1.Core/Runtime/World/UELevelRuntime.Bootstrap.cs b/HP1.Core/Runtime/World/UELevelRuntime.Bootstrap.cs
 index a76db9f..28f105d 100644
 --- a/HP1.Core/Runtime/World/UELevelRuntime.Bootstrap.cs
@@ -1268,7 +1283,7 @@ index b09aadb..af52e43 100644
          {
              lock (_byPath) return _byPath.TryGetValue(path ?? "", out tex);
 diff --git a/docs/differences.md b/docs/differences.md
-index c136613..89768d6 100644
+index c136613..ca1164b 100644
 --- a/docs/differences.md
 +++ b/docs/differences.md
 @@ -5,7 +5,16 @@ not original behaviour. They apply to both games (Harry Potter and the Philosoph
@@ -1278,7 +1293,7 @@ index c136613..89768d6 100644
 +**Wizardry difficulty settings, not original**
 +- In HP1, Hero and Auror give Filch more hearing range in clear corridors and let him hear running at high frame rates. Normal uses the original scripts unchanged.
 +- In HP1's Second Floor Landing fight, Hero and Auror increase the speed of Peeves's throws and reduce the damage he takes from each successful Flipendo cast.
-+- HP1's built-in Level Select stores its own difficulty in LevelSelect.difficulty. It copies File 1's choice once on upgrade and keeps its own checkpoint. On Hero and Auror, Malfoy moves faster and takes five or seven cracker hits respectively.
++- HP1's built-in Level Select stores its own difficulty in LevelSelect.difficulty. It copies File 1's choice once on upgrade and keeps its own checkpoint. On Hero and Auror, Malfoy moves faster and takes five or seven cracker hits respectively. On Auror he recovers twice as fast after a volley and during the pause before changing direction. His windup, volley count, fuses and hit reactions are unchanged.
 +
 +**Wizardry on iPhone, not original**
 +- On tall portrait phones, gameplay uses the upper half below the top safe inset. The touch controller occupies the lower half. Landscape restores the overlay, and the Duo inner display retains its separate hinge layout.
@@ -2024,7 +2039,7 @@ index a7c121a..93166a8 100644
          // Quads 32×16 px, U 0..1 over a 2×1 texture (texel 0 black, texel 1 white), Opaque (branch 0, white colour):
          // S Smooth at x 0..32, P nearest at x 64..96. Column i samples u = (i + 0.5)/32: bilinear gives
 diff --git a/hpengine/ios/Info.plist b/hpengine/ios/Info.plist
-index 0c8fb7e..2c7cdc7 100644
+index 0c8fb7e..1454f5c 100644
 --- a/hpengine/ios/Info.plist
 +++ b/hpengine/ios/Info.plist
 @@ -2,12 +2,16 @@
@@ -2034,9 +2049,9 @@ index 0c8fb7e..2c7cdc7 100644
 -    <!-- The names the macOS package uses (hpengine/Packaging/make_app.sh): HP1, "Harry Potter (HPEngine)"; the home
 -         screen shows about twelve characters, so it is "Harry Potter" there. -->
 +    <key>CFBundleShortVersionString</key>
-+    <string>1.0.5</string>
++    <string>1.0.6</string>
 +    <key>CFBundleVersion</key>
-+    <string>6</string>
++    <string>7</string>
      <key>CFBundleName</key>
 -    <string>HP1</string>
 +    <string>Wizardry</string>

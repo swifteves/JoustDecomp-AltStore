@@ -14,6 +14,7 @@ public sealed partial class HeroMode
     static readonly Factors ShorterWindow = new(0.95f, 0.90f);
     static readonly Factors Keener = new(1.1f, 1.18f);
     static readonly Factors Tougher = new(0.90f, 0.80f);
+    static readonly Factors DracoStrafe = new(1.12f, 1.25f);
 
     // Look up the property first. Most VM reads never need a class lookup.
     sealed class Rules : Dictionary<string, Dictionary<string, Factors>>
@@ -43,6 +44,7 @@ public sealed partial class HeroMode
             { "QuidPlayer", "AirSpeed", Faster },
             { "Bludger", "fLaunchSpeed", Faster },
             { "BroomDraco", "fBludgerLaunchTimeMin fBludgerLaunchTimeMax", Sooner },
+            { "BossRailMove", "MoveSpeed", DracoStrafe },
             { "BossTrollChase", "fSwingClubAnimRate", Faster },
             { "BathroomTroll", "ThrowRate", Faster },
             { "SneakNorris", "fOnStoneDistance fOnWoodDistance fOnCarpetDistance", Keener },
@@ -74,7 +76,7 @@ public sealed partial class HeroMode
             { "WillowRoot", "fGetAngryDistance", Keener },
             // Scale Malfoy's actual lateral movement, including after loading a checkpoint.
             // Leave the interpolated base speeds and cracker fuses alone.
-            { "BossRailMove", "MoveSpeed", new(1.12f, 1.25f) },
+            { "BossRailMove", "MoveSpeed", DracoStrafe },
             { "Peeves", "HitDamage", Tougher },
             // Keep the web anchors, health phase boundaries and final blow intact.
             { "Aragog", "damageVulnerable", Tougher },
@@ -103,6 +105,19 @@ public sealed partial class HeroMode
             { "DementorBoss", "RadialMovementSpeed ChanceOfShootAfterMove", Faster },
         }
     };
+
+    // Wizardry, not original. HP1 only waits on FinishAnim after the final
+    // cracker leaves his hand. Use Draco's 2x strafe/knockback tempo for the
+    // follow-through and the breath before changing direction on Auror.
+    internal float RecoveryRate(UEObject actor, string sequence, float rate)
+    {
+        if (year != 1 || !Auror || actor.Class?.Name.ToString() != "BossRailMove") return rate;
+        return (actor.CurrentStateName, sequence) switch
+        {
+            ("throwing", "throw") or ("ShortWait", "breath") => rate * 2f,
+            _ => rate
+        };
+    }
 
     // The Lumos encounter uses the same class but has its own scripted exit.
     static bool SecondFloorLanding(UEInterpreter vm) =>

@@ -1,3 +1,18 @@
+# Wizardry 1.0.6 release checks
+
+On December 22, 2026, a scripted HP1 test measured Draco’s starting speed at 200, 224 and 250 units per second on Normal, Hero and Auror. At 30, 60 and 120 Hz on Auror, the two-cracker volley retained its opening windup and both throws. Draco resumed patrol 0.48–0.50 seconds after the last release. In a separate test with a copied checkpoint, controlled positions and two-shot volleys, seven returned crackers triggered victory. A single-shot test at the same distance let Draco move clear. All 15 difficulty scenarios and 20 HPEngine test projects passed. Full playthroughs remain untested.
+
+The public IPA passed strict signature verification. AltStore installation and re-signing remain untested.
+
+## SHA-256
+
+```
+862dd55554e798f4f7b4c2624c932fcfe4167946d83a4a014eead3348386a254  Wizardry-1.0.6.ipa
+aa5391b1c6afc238519cffa8e5f72455eb412e73c54f7ae4ae59d65c02ae0bc2  Wizardry-1.0.6-source.tar.gz
+```
+
+---
+
 # Wizardry 1.0.5 release checks
 
 On December 22, 2026, the shelf and engine tests verified separate HP1 Level Select difficulty settings across Normal, Hero and Auror. A copied checkpoint retained Auror across loading and Malfoy took seven hits in the scripted fight. All 15 difficulty scenarios passed. Simulator checks covered boost and potion symbols, actions and button sizes across four portrait sizes on iPhone Duo and iPhone 18 Pro. Full playthroughs remain untested.
