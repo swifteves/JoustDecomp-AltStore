@@ -103,6 +103,16 @@
       "category": "games",
       "versions": [
         {
+          "version": "1.0.4",
+          "buildVersion": "5",
+          "date": "2026-12-22",
+          "localizedDescription": "HP1’s built-in Level Select now uses File 1’s difficulty and keeps its own saves. On Hero and Auror, Filch hears running farther away, Second Floor Landing Peeves throws faster and Malfoy moves faster. Both fights take five clean hits on Hero or seven on Auror. Normal is unchanged.",
+          "downloadURL": "https://github.com/swifteves/JoustDecomp-AltStore/releases/download/wizardry-v1.0.4/Wizardry-1.0.4.ipa",
+          "size": 26963410,
+          "sha256": "ebb800661c584187f333be52b5bde9c066f04ff64e4621b52af13176ba8d5ac6",
+          "minOSVersion": "16.0"
+        },
+        {
           "version": "1.0.3",
           "buildVersion": "4",
           "date": "2026-12-22",
