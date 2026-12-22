@@ -93,6 +93,33 @@
         "entitlements": [],
         "privacy": {}
       }
+    },
+    {
+      "name": "Wizardry",
+      "bundleIdentifier": "com.aberfeldystudios.Wizardry",
+      "developerName": "Aberfeldy Studios",
+      "localizedDescription": "An unofficial player for Harry Potter and the Philosopher’s Stone, Chamber of Secrets and Prisoner of Azkaban. You need your own English Windows PC games. No playable game data is included. Tap Add Source Game and select a complete installed folder or its ZIP in Files. Each game works independently.\n\nChoose Normal, Hero or Auror for each save file. Tap with three fingers to adjust settings and controls.\n\nBuilt on HPEngine by Artem Nikonov and contributors. Original PC games by KnowWonder, published by Electronic Arts. Aberfeldy Studios does not own Harry Potter or the original games. All rights belong to their respective owners. This fan project is unaffiliated with the rights holders.",
+      "iconURL": "https://raw.githubusercontent.com/swifteves/JoustDecomp-AltStore/main/Wizardry/Library/Icon/AppIcon.png",
+      "category": "games",
+      "versions": [
+        {
+          "version": "1.0",
+          "buildVersion": "1.0",
+          "date": "2026-12-22",
+          "localizedDescription": "Play in portrait with the game above your controls on iPhone, or turn sideways for a full-screen overlay. Includes Duo laptop controls, per-save difficulty and three-finger settings. Bring your own English PC game files.",
+          "downloadURL": "https://github.com/swifteves/JoustDecomp-AltStore/releases/download/wizardry-v1.0/Wizardry-1.0.ipa",
+          "size": 26935624,
+          "sha256": "fe23176c88593e3686dcfec509b80dc210dd1ce690c5dc384b5740df2175193c",
+          "minOSVersion": "16.0"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [
+          "com.apple.developer.kernel.extended-virtual-addressing",
+          "com.apple.developer.kernel.increased-memory-limit"
+        ],
+        "privacy": {}
+      }
     }
   ],
   "news": []
