@@ -14,10 +14,14 @@ Wizardry is an unofficial iPhone and iPad player for the first three Harry Potte
 | Harry Potter and the Chamber of Secrets | 2002 |
 | Harry Potter and the Prisoner of Azkaban | 2004 |
 
-1. Install the game from your own copy on a computer. Copy the entire installed game folder, including its System and Maps folders, or put the whole folder into a ZIP. A setup program, disc image or console game won’t work directly.
+**Chamber of Secrets setup import** — You can choose the English PC setup folder or a ZIP containing it directly. Keep `data1.hdr`, `data2.cab` and `hgame.u` together. Wizardry reads the required files locally without running the installer. If you have a 7z file, unpack it first.
+
+1. For an installed copy, install the game on a computer. Copy the entire installed game folder, including its System and Maps folders, or put the whole folder into a ZIP. A setup program, disc image or console game won’t work directly.
 2. Make the folder or ZIP accessible in Files on your device.
 3. Open Wizardry, tap **Add Source Game** under the matching grey cover and pick the folder or ZIP. Wizardry checks the files locally. Missing files, patched files and unsupported editions can fail validation. Keep your original copy.
 4. Tap **Play**. On a regular iPhone, portrait puts the game above the controls. Landscape gives you an overlay. Tap with three fingers for settings, difficulty, quick states and level select.
+
+Open the controller icon on the shelf and expand **Button symbols** for a guide. The wand casts, the up arrow jumps and the flask uses a potion. On iOS 26 and later the controls use Liquid Glass.
 
 Back up saves before removing the app or switching between development and AltStore builds. They use different app identifiers and do not share data automatically. The app requests increased memory and extended virtual addressing. If signing or the device limits available memory, larger level transitions may fail.
 

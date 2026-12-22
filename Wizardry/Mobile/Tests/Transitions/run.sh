@@ -21,6 +21,7 @@ if [ -z "$retail" ]; then
     test -x "$engine"
     for mode do
         case "$mode" in
+            hp2-setup) continue ;;
             hp1) year=1; src=game; folder=Retail ;;
             hp2) year=2; src=game2; folder=Retail2 ;;
             hp3*) year=3; src=game3; folder=Retail3 ;;
@@ -55,6 +56,11 @@ else
 fi
 for mode do
     case "$mode" in
+        hp2-setup)
+            SIMCTL_CHILD_TRANSITIONS_DATA="${HP2_SETUP:?Set HP2_SETUP to the setup folder or ZIP}" SIMCTL_CHILD_TRANSITIONS_MODE="$mode" \
+                xcrun simctl spawn "$sim" "$app/Transitions" >"$out/$mode.log" 2>&1
+            grep -F "TEST PASS $mode" "$out/$mode.log"
+            continue ;;
         hp1) data=Retail; cp "$retail/HP1.spritekeys" "$doc/" ;;
         hp2) data=Retail2; cp "$retail/HP2.spritekeys" "$doc/" ;;
         hp3*) data=Retail3

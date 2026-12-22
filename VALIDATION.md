@@ -1,3 +1,21 @@
+# Wizardry 1.0.2 release checks
+
+Checked on December 22, 2026.
+
+* The English Chamber of Secrets setup folder and ZIP imported on macOS. An iOS simulator test imported the setup ZIP and kept the existing save. Incomplete and corrupt setup inputs failed validation on macOS.
+* The simulator checked portrait and landscape layouts for all three games, button images and touch targets, stick input, held actions, scene skipping and rotation. The UIKit preview used a static Mac gameplay frame because SDL rejected the simulated Metal GPU.
+* The development build launched on an iPhone. All three save folders matched their pre-update backups byte for byte.
+* The public IPA passed strict signature verification. Its bundle identifier, version, build, minimum OS and memory entitlements match the feed. It contains no provisioning profile or installed game files. Installation and re-signing through AltStore remain untested.
+
+## SHA-256
+
+```
+448ec3681affc8d42e5c807ba499e2ee0ea7ca238d2d7e86cc805a309c90d1e6  Wizardry-1.0.2.ipa
+11eb74e877b93c5afc14c2e8f776dd826f7e7b56af007e19c4ba8b1659734b09  Wizardry-1.0.2-source.tar.gz
+```
+
+---
+
 # Wizardry 1.0 release checks
 
 Checked on December 22, 2026 against the [AltStore Classic source format](https://faq.altstore.io/developers/make-a-source).

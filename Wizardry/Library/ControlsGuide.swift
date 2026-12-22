@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 struct ControlsGuide: View {
     var ready: Int = 0
@@ -18,13 +21,35 @@ struct ControlsGuide: View {
             }.padding()
             Form {
                 Section("Source games") {
-                    Text("Use Add Source Game to choose an installed English PC game folder or a ZIP of it. Files are checked and copied locally. Extract installers first.")
+                    Text("Choose Add Source Game and select the installed English PC folder or its ZIP. HP2 also accepts the English setup folder or its ZIP. Files are checked and copied locally.")
                 }
                 if ready != 0 { DifficultySettings(ready: ready) }
                 #if os(iOS)
                 Section("Touch controls") {
                     Text("Tap with three fingers anywhere in a game for settings, cheats, quick states, level select or a return to the collection. This also works with controls hidden.")
                     Text("Move forward, back or sideways with the left stick. Drag the scene to turn. Hold Cast and drag to aim.")
+                    DisclosureGroup("Button symbols") {
+                        Label("Menu", systemImage: "line.3.horizontal")
+                        Label("Skip", systemImage: "forward.end.fill")
+                        Label("Cast", systemImage: "wand.and.stars")
+                        Label("Jump", systemImage: "arrow.up")
+                        if ready & Volume.stone.bit != 0 {
+                            Label("Look", systemImage: "eye.fill")
+                            Label("Boost", systemImage: "bolt.fill")
+                        }
+                        if ready & (Volume.chamber.bit | Volume.prisoner.bit) != 0 {
+                            Label("Map", systemImage: "map.fill")
+                        }
+                        if ready & Volume.chamber.bit != 0 {
+                            Label("Potion", systemImage: UIImage(systemName: "flask.fill") == nil ? "cross.fill" : "flask.fill")
+                        }
+                        if ready & Volume.prisoner.bit != 0 {
+                            Label("Use", systemImage: "hand.tap.fill")
+                            Label("Walk", systemImage: "figure.walk")
+                        }
+                        Label("Super Jump", systemImage: "chevron.up.2")
+                        Label("Fast Run", systemImage: "figure.run")
+                    }
                     LabeledContent("Look sensitivity") { Slider(value: $sensitivity, in: 0.5...4, step: 0.25) }
                     Toggle("Invert vertical look", isOn: $inverted)
                     Toggle("Keep controls visible", isOn: $visible)

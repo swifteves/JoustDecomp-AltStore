@@ -50,3 +50,35 @@ with TemporaryDirectory() as scratch:
     with (dest/"game2/Maps/PrivetDr.unr").open("r+b") as f: f.write(b"corrupt!")
     check(0, 0)
     print("PASS all three ZIPs, nested folder, source integrity, path safety, save preservation, rollback and recheck")
+
+# Optional integration checks with the user's own English InstallShield folder.
+import os
+if setup := os.environ.get("HP2_SETUP"):
+    setup = Path(setup)
+    with TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        dest = root/"Library"
+        save = dest/"HP2Data/Save/Slot1/checkpoint"
+        save.parent.mkdir(parents=True)
+        save.write_text("keep")
+        check(2, 2, setup)
+        check(0, 2)
+        assert not list(dest.rglob("*.dll")) and not list(dest.rglob("*.exe"))
+        broken = root/"setup"
+        broken.mkdir()
+        for name in ("data1.hdr","hgame.u"):
+            shutil.copyfile(setup/name, broken/name)
+        assert "data2.cab" in check(2, 64, broken)
+        # Sparse file of the expected length with invalid compressed blocks.
+        with open(broken/"data2.cab", "wb") as f:
+            f.truncate((setup/"data2.cab").stat().st_size)
+        assert "Background.bmp" in check(2, 64, broken)
+        with open(broken/"hgame.u", "r+b") as f:
+            f.write(b"damaged")
+        assert "hgame.u" in check(2, 64, broken)
+        with open(broken/"data1.hdr", "r+b") as f:
+            f.write(b"damaged")
+        assert "Unsupported HP2 installer" in check(2, 64, broken)
+        assert save.read_text()=="keep" and not list(dest.glob(".import-*"))
+        check(0, 2)
+        print("PASS setup, missing and corrupt cabinets, bad scripts, bad header, rollback and save preservation")

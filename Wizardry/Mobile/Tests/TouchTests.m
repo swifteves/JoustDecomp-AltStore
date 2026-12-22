@@ -183,7 +183,7 @@ int main(void) {
         float left, top;
         collection_health_origin(&left, &top);
         assert(left * 669 >= 20 && top * 455 >= 20);
-        for (UILabel *label in pad.buttons) assert(CGRectContainsRect(pad.controller,label.frame));
+        for (UIButton *label in pad.buttons) assert(CGRectContainsRect(pad.controller,label.frame));
         assert(![pad pointInside:CGPointMake(301,479) withEvent:nil]);
         stick.position = pad.ring.center;
         [pad touchesBegan:contact(stick) withEvent:nil];
@@ -280,7 +280,7 @@ int main(void) {
         LayoutControls(CGRectMake(0,0,669,465), CGRectMake(0,486,669,465), YES);
         [chamber layoutIfNeeded];
         [pad layoutIfNeeded];
-        assert(pad.laptop && [pad.buttons[3].text isEqual:@"Potion"]);
+        assert(pad.laptop && [pad.buttons[3].accessibilityLabel isEqual:@"Potion"]);
         int actions[] = {SDLK_ESCAPE, SDLK_TAB, SDLK_RETURN, SDLK_SPACE, -SDL_BUTTON_RIGHT, -SDL_BUTTON_LEFT};
         for (int i = 0; i < 6; ++i) {
             assert(CGRectContainsRect(pad.controller, pad.buttons[i].frame));
@@ -337,8 +337,13 @@ int main(void) {
                 assert(pad.laptop && CGRectGetMaxY(pad.field) == floor(screen.height / 2));
                 assert(CGRectGetMinY(pad.controller) == CGRectGetMaxY(pad.field));
                 assert(CGRectContainsRect(pad.controller, pad.ring.frame));
-                for (UILabel *button in pad.buttons)
+                for (UIButton *button in pad.buttons) {
                     assert(CGRectContainsRect(pad.controller, button.frame));
+                    assert(button.configuration.image && button.accessibilityLabel.length > 0);
+                    assert(button.configuration.image.size.width <= button.bounds.size.width - 6);
+                    assert(button.configuration.image.size.height <= button.bounds.size.height - 6);
+                    assert([pad hitTest:button.center withEvent:nil] == pad);
+                }
                 duo.view.frame = CGRectMake(0,0,screen.height,screen.width);
                 [duo viewDidLayoutSubviews];
                 assert(!pad.laptop && CGRectEqualToRect(pad.field,duo.view.bounds));
@@ -383,9 +388,9 @@ int main(void) {
         assert(!collection_read_hp3(&pw,&ph,&x,&y) && x > 0 && !y);
         stationary();
         collection_update_controls(0, 0);
-        assert([pad.buttons[2].text isEqual:@"Skip"] && ![pad pointInside:CGPointMake(480,130) withEvent:nil]);
+        assert([pad.buttons[2].accessibilityLabel isEqual:@"Skip"] && ![pad pointInside:CGPointMake(480,130) withEvent:nil]);
         collection_update_controls(1, 0);
-        assert([pad.buttons[2].text isEqual:@"Use"] && [pad pointInside:CGPointMake(480,130) withEvent:nil]);
+        assert([pad.buttons[2].accessibilityLabel isEqual:@"Use"] && [pad pointInside:CGPointMake(480,130) withEvent:nil]);
         puts("PASS HP3 laptop controls, WASD, actions, skip and menu taps");
         puts("PASS Metal controller attachment and fallback");
         puts("PASS stick strafe, diagonals, direction reversal and no camera input");

@@ -10,7 +10,7 @@ We do not own Harry Potter or the original games. All names, trademarks, charact
 
 ## Adding a game
 
-The apps contain the launcher artwork, engine and validation metadata. Each grey cover has an **Add Source Game** button. Choose the installed English PC folder or a ZIP containing it. A parent folder is fine. Only one matching installation should be inside. Extract Windows installers and disc images first. Extra files, Windows executables and other players' saves are left out.
+The apps contain the launcher artwork, engine and validation metadata. Each grey cover has an **Add Source Game** button. Choose the installed English PC folder or a ZIP containing it. A parent folder is fine. Only one matching installation should be inside. HP2 also accepts the original English InstallShield setup folder or its ZIP. Keep `data1.hdr`, `data2.cab` and `hgame.u` together. Wizardry unpacks the required data locally without running setup. Extract other Windows installers, 7z archives and disc images first. Extra files, Windows executables and other players' saves are left out.
 
 The importer uses the tested English builds indexed in `Mods/Games.tsv`. It checks paths, sizes and SHA-256 digests, including later maps, audio, scripts and HP2 menu art. A patched file or different release can fail validation. See the filename in the error. A failed import leaves the existing game in place. Repairs keep a backup of the previous folder. The app works locally and never sends game files to a server.
 
@@ -111,7 +111,9 @@ git -C hpengine apply ../apple-mobile.patch
 
 See [HPEngine’s build guide](https://github.com/artemnikonov/hpengine/blob/81bb17c2c718787647f821981ed43343d457a00a/docs/building.md) for the local .NET SDK 11.0.100, workload 11.0.100.1 and SDL 3.4.16. These are already installed under hpengine/.artifacts here. Xcode 27.1 uses framework trimming and the static registrar to avoid iOS 27.2-only bindings. Upstream recommends Xcode 27.2.
 
-For HP2, run `./import-hp2.sh` with the English Windows setup folder in Downloads, or pass its path as the first argument. Older imports can add the artwork and sounds with `./import-hp2.sh --menu-only` followed by the optional setup folder. The importer uses the existing unshield tool in the sibling HP2 project or one on PATH. Set `UNSHIELD` to select another copy. The Mac reads **game2** beside the collection. Include **Help** when importing the game. The Xcode launch argument `--play-hp2` bypasses the menu and opens slot 1 directly.
+For the HP2 installer test, set `HP2_SETUP` to the directory containing data1.hdr before running `python3 Mobile/Tests/SourceGames.py`. To test the ZIP on a booted iPhone simulator, run `HP2_SETUP=/path/to/setup.zip sh Mobile/Tests/Transitions/run.sh SIMULATOR_UDID hp2-setup`.
+
+For an optional command-line HP2 import, run `./import-hp2.sh` with the English Windows setup folder in Downloads, or pass its path as the first argument. Older imports can add the artwork and sounds with `./import-hp2.sh --menu-only` followed by the optional setup folder. The importer uses the existing unshield tool in the sibling HP2 project or one on PATH. Set `UNSHIELD` to select another copy. The Mac reads **game2** beside the collection. Include **Help** when importing the game. The Xcode launch argument `--play-hp2` bypasses the menu and opens slot 1 directly.
 
 For HP3, copy the supplied PC **Game Files** directory to **game3**. The first launch with the optional HP2 model enabled converts the local HP2 and HP3 data into **HP3Data/Mods/ClassicHarry.bin**. To launch an imported HP3 directly from Xcode, use `--play-hp3`. Adding `--classic-harry` enables the model just for that launch. Clear both arguments to show the library again.
 

@@ -11,6 +11,19 @@ static partial class Campaign
     public static void Run(string root, string scratch, string mode, Action<string> log)
     {
         log("Starting " + mode);
+        if (mode == "hp2-setup")
+        {
+            string saves = Path.Combine(scratch, "HP2Data", "Save");
+            Directory.CreateDirectory(saves);
+            string marker = Path.Combine(saves, "checkpoint");
+            File.WriteAllText(marker, "keep");
+            Check(SourceGames.Perform(2, scratch, root) == 2, "Setup import");
+            Check(SourceGames.Perform(0, scratch, "") == 2, "Setup recheck");
+            Check(File.ReadAllText(marker) == "keep", "Changed save");
+            Check(!Directory.EnumerateFiles(scratch, "*.exe", SearchOption.AllDirectories).Any(), "Windows executable");
+            log("HP2 setup verified and save preserved");
+            return;
+        }
         if (mode == "hp2")
         {
             Hp2(root, scratch, log);

@@ -120,10 +120,10 @@ struct Shelf: View {
                                         .font(.headline).frame(width: min(w, 180), height: 44)
                                         .foregroundStyle(Color.night).background(Color.gilt, in: Capsule())
                                 } else {
-                                    Text("Add Source Game")
+                                    Text(w < 140 ? "Add Source\nGame" : "Add Source Game")
                                         .font(.system(size: compact ? 14 : 16, weight: .semibold))
                                         .foregroundStyle(Color.paper).minimumScaleFactor(0.65)
-                                        .lineLimit(1).padding(.horizontal, 6).frame(width: min(w, 180), height: 44)
+                                        .multilineTextAlignment(.center).lineLimit(2).padding(.horizontal, 6).frame(width: min(w, 180), height: 44)
                                         .background(.white.opacity(0.12), in: Capsule())
                                         .overlay { Capsule().strokeBorder(Color.gilt.opacity(0.7)) }
                                 }

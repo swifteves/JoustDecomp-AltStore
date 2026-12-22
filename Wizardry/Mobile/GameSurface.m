@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+extern UIButtonConfiguration *ControlAppearance(BOOL primary);
 extern void InstallControls(UIView *);
 extern void ReleaseControls(void);
 extern void ApplyControlSettings(BOOL hidden);
@@ -35,9 +36,13 @@ void collection_refresh(int flags, int fromMenu) {
     activeSurface.shortcuts.hidden = (flags & (128 | 2048 | 1)) != (128 | 2048);
     for (UIButton *button in activeSurface.shortcuts.arrangedSubviews) {
         BOOL enabled = (flags & button.tag) != 0;
-        button.backgroundColor = enabled ? [UIColor colorWithRed:0.96 green:0.8 blue:0.5 alpha:1] :
-            [UIColor colorWithRed:0.09 green:0.18 blue:0.27 alpha:0.9];
-        [button setTitleColor:enabled ? UIColor.blackColor : UIColor.whiteColor forState:UIControlStateNormal];
+        if (!button.configuration || button.selected != enabled) {
+            UIButtonConfiguration *config = ControlAppearance(enabled);
+            UIImage *icon = [UIImage systemImageNamed:button.tag == 256 ? @"chevron.up.2" : @"figure.run"];
+            config.image = enabled ? [icon imageWithTintColor:config.baseForegroundColor renderingMode:UIImageRenderingModeAlwaysOriginal] : icon;
+            button.selected = enabled;
+            button.configuration = config;
+        }
         button.accessibilityValue = enabled ? @"On" : @"Off";
     }
     [activeSurface.view setNeedsLayout];
@@ -65,10 +70,9 @@ void collection_message(int debug, const char *text) {
 }
 - (UIButton *)shortcut:(NSString *)title flag:(NSInteger)flag {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
-    [button setTitle:title forState:UIControlStateNormal];
+    button.accessibilityLabel = title;
+    button.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     button.tag = flag;
-    button.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    button.layer.cornerRadius = 16;
     [button addTarget:self action:@selector(toggleShortcut:) forControlEvents:UIControlEventTouchUpInside];
     return button;
 }
@@ -207,8 +211,8 @@ void collection_message(int debug, const char *text) {
     }
     LayoutControls(frame, controls, laptop);
     // Keep the extra buttons on the controller half, clear of Menu, Map and Use.
-    self.shortcuts.frame = CGRectMake(CGRectGetMidX(controls) - 100,
-        MAX(CGRectGetMinY(controls), self.view.safeAreaInsets.top) + (laptop ? 88 : 56), 200, 44);
+    self.shortcuts.frame = CGRectMake(CGRectGetMidX(controls) - 60,
+        MAX(CGRectGetMinY(controls), self.view.safeAreaInsets.top) + (laptop ? 88 : 56), 120, 44);
     CGFloat width = MIN(480, frame.size.width - 32);
     self.diagnostics.frame = CGRectMake(CGRectGetMidX(frame) - width / 2,
         MAX(CGRectGetMinY(frame), self.view.safeAreaInsets.top) + (laptop ? 8 : 106), width, 24);

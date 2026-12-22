@@ -37,8 +37,28 @@ static void Send(int key, BOOL down) {
     if (!SDL_PushEvent(&e)) NSLog(@"Collection input error %s", SDL_GetError());
 }
 
+UIButtonConfiguration *ControlAppearance(BOOL primary) {
+    UIColor *gold = [UIColor colorWithRed:1 green:0.83 blue:0.48 alpha:1];
+    UIColor *ink = [UIColor colorWithRed:0.04 green:0.09 blue:0.14 alpha:1];
+    UIButtonConfiguration *config;
+    if (@available(iOS 26.0, *)) {
+        config = primary ? UIButtonConfiguration.prominentGlassButtonConfiguration :
+                           UIButtonConfiguration.glassButtonConfiguration;
+    } else {
+        config = UIButtonConfiguration.filledButtonConfiguration;
+        config.baseBackgroundColor = [ink colorWithAlphaComponent:0.78];
+        config.background.strokeColor = [UIColor colorWithWhite:1 alpha:0.48];
+        config.background.strokeWidth = 1;
+    }
+    if (primary) config.baseBackgroundColor = gold;
+    config.baseForegroundColor = primary ? ink : UIColor.whiteColor;
+    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    config.contentInsets = NSDirectionalEdgeInsetsZero;
+    return config;
+}
+
 @interface Pad : UIView
-@property(nonatomic, strong) NSArray<UILabel *> *buttons;
+@property(nonatomic, strong) NSArray<UIButton *> *buttons;
 @property(nonatomic, strong) UIView *ring, *knob;
 @property(nonatomic, weak) UITouch *stick, *look;
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, UITouch *> *held;
@@ -83,31 +103,35 @@ static const int keys[] = {SDLK_ESCAPE, SDLK_RETURN, SDLK_SPACE, SDLK_A, -SDL_BU
         [_hint sizeToFit];
         [_deck addSubview:_hint];
         _held = [NSMutableDictionary dictionary];
-        NSMutableArray *labels = [NSMutableArray array];
-        NSArray *titles = hp3 ? @[@"Menu",@"Map",@"Skip",@"Walk",@"Jump",@"Cast"] :
-                                hp2 ? @[@"Menu",@"Map",@"Skip",@"Potion",@"Jump",@"Cast"] :
+        NSMutableArray *buttons = [NSMutableArray array];
+        NSArray *titles = hp3 ? @[@"Menu",@"Map",@"Use",@"Walk",@"Jump",@"Cast"] :
+                          hp2 ? @[@"Menu",@"Map",@"Skip",@"Potion",@"Jump",@"Cast"] :
                                 @[@"Menu",@"Look",@"Skip",@"Boost",@"Jump",@"Cast"];
-        for (NSString *text in titles) {
-            UILabel *label = [UILabel new];
-            label.text = text;
-            label.textAlignment = NSTextAlignmentCenter;
-            label.textColor = UIColor.whiteColor;
-            label.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-            label.backgroundColor = [UIColor colorWithWhite:0 alpha:0.36];
-            label.clipsToBounds = YES;
-            [labels addObject:label];
-            [self addSubview:label];
+        for (NSString *title in titles) {
+            UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+            button.accessibilityLabel = title;
+            button.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+            button.tag = buttons.count;
+            [button addTarget:self action:@selector(activateButton:) forControlEvents:UIControlEventPrimaryActionTriggered];
+            [buttons addObject:button];
+            [self addSubview:button];
         }
-        _buttons = labels;
+        _buttons = buttons;
+        for (NSUInteger i = 0; i < _buttons.count; ++i) [self styleButton:i];
         _ring = [UIView new];
-        _knob = [UIView new];
-        _ring.userInteractionEnabled = _knob.userInteractionEnabled = NO;
-        for (UIView *item in [labels arrayByAddingObject:_ring]) {
-            item.layer.borderWidth = 1.5;
-            item.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.6].CGColor;
-        }
+        _ring.layer.borderWidth = 1;
+        _ring.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.44].CGColor;
         _ring.backgroundColor = [UIColor colorWithWhite:0 alpha:0.2];
-        _knob.backgroundColor = [UIColor colorWithWhite:1 alpha:0.6];
+        if (@available(iOS 26.0, *)) {
+            UIGlassEffect *glass = [UIGlassEffect effectWithStyle:UIGlassEffectStyleRegular];
+            glass.tintColor = [UIColor colorWithWhite:1 alpha:0.33];
+            _knob = [[UIVisualEffectView alloc] initWithEffect:glass];
+            _knob.clipsToBounds = YES;
+        } else {
+            _knob = [UIView new];
+            _knob.backgroundColor = [UIColor colorWithWhite:1 alpha:0.65];
+        }
+        _ring.userInteractionEnabled = _knob.userInteractionEnabled = NO;
         [self addSubview:_ring];
         [self addSubview:_knob];
         [self scheduleDimming];
@@ -162,9 +186,7 @@ static const int keys[] = {SDLK_ESCAPE, SDLK_RETURN, SDLK_SPACE, SDLK_A, -SDL_BU
     self.knob.layer.cornerRadius = r * 0.4;
     if (!self.stick) self.knob.center = self.ring.center;
     for (int i = 0; i < 6; i++) {
-        UILabel *label = self.buttons[i];
-        label.bounds = i < 3 ? CGRectMake(0,0,60,44) : CGRectMake(0,0,d,d);
-        label.layer.cornerRadius = label.bounds.size.height / 2;
+        self.buttons[i].bounds = i < 3 ? CGRectMake(0,0,56,44) : CGRectMake(0,0,d,d);
     }
     CGFloat start = self.laptop ? x : MIN(right-198, x + MIN(174, area.size.width * 0.26));
     self.buttons[0].center = CGPointMake(start+30,y+22);
@@ -178,27 +200,49 @@ static const int keys[] = {SDLK_ESCAPE, SDLK_RETURN, SDLK_SPACE, SDLK_A, -SDL_BU
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)event {
     if (!self.playing) {
         // Let SDL handle menu taps and spell tracing on the actual Metal view.
-        for (UILabel *button in self.buttons)
+        for (UIButton *button in self.buttons)
             if (!button.hidden && CGRectContainsPoint(button.frame, p)) return YES;
         return NO;
     }
     return CGRectContainsPoint(self.field, p) || CGRectContainsPoint(self.controller, p);
 }
 
-- (void)styleButton:(NSUInteger)index {
-    UILabel *button = self.buttons[index];
-    BOOL primary = self.laptop && index == 5;
-    UIColor *gold = [UIColor colorWithRed:1 green:0.86 blue:0.56 alpha:1];
-    UIColor *navy = [UIColor colorWithRed:0.09 green:0.19 blue:0.28 alpha:1];
-    button.textColor = primary ? self.deck.backgroundColor : UIColor.whiteColor;
-    button.backgroundColor = primary ? gold : self.laptop ? navy : [UIColor colorWithWhite:0 alpha:0.36];
-    button.layer.borderColor = (primary ? gold : [UIColor colorWithWhite:1 alpha:0.6]).CGColor;
-    button.font = [UIFont systemFontOfSize:self.laptop && index >= 3 ? 17 : 14 weight:UIFontWeightSemibold];
+// Keep every finger on Pad. UIKit buttons provide visuals and accessibility,
+// while Pad handles simultaneous holds, drag-to-aim and key releases.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    return [super hitTest:point withEvent:event] ? self : nil;
 }
 
-- (void)safeAreaInsetsDidChange {
-    [super safeAreaInsetsDidChange];
-    [self setNeedsLayout];
+- (void)activateButton:(UIButton *)button {
+    if (self.held[@(button.tag)] || button.hidden) return;
+    int key = (hp3 ? hp3Keys : hp2 ? hp2Keys : keys)[button.tag];
+    Send(key, YES);
+    Send(key, NO);
+}
+
+- (void)styleButton:(NSUInteger)index {
+    UIButton *button = self.buttons[index];
+    static NSDictionary<NSString *,NSString *> *symbols;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        symbols = @{@"Menu":@"line.3.horizontal", @"Look":@"eye.fill", @"Map":@"map.fill",
+                    @"Skip":@"forward.end.fill", @"Use":@"hand.tap.fill", @"Boost":@"bolt.fill",
+                    @"Walk":@"figure.walk", @"Potion":@"flask.fill", @"Jump":@"arrow.up",
+                    @"Cast":@"wand.and.stars"};
+    });
+    BOOL primary = index == 5;
+    UIButtonConfiguration *config = ControlAppearance(primary);
+    CGFloat size = index < 3 ? 18 : (self.laptop ? 23 : 21);
+    UIImageSymbolConfiguration *symbol = [UIImageSymbolConfiguration configurationWithPointSize:size
+        weight:UIImageSymbolWeightSemibold];
+    UIImage *image = [UIImage systemImageNamed:symbols[button.accessibilityLabel] withConfiguration:symbol];
+    if (!image && [button.accessibilityLabel isEqualToString:@"Potion"])
+        image = [UIImage systemImageNamed:@"cross.fill" withConfiguration:symbol];
+    // Prominent glass can override the foreground tint with white on gold.
+    if (primary) image = [image imageWithTintColor:config.baseForegroundColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (image) config.image = image;
+    else config.title = button.accessibilityLabel;
+    button.configuration = config;
 }
 
 - (void)setDirection:(CGPoint)p {
@@ -237,7 +281,7 @@ static const int keys[] = {SDLK_ESCAPE, SDLK_RETURN, SDLK_SPACE, SDLK_A, -SDL_BU
     [self setLowerAlpha:1];
     for (UITouch *touch in touches) {
         CGPoint p = [touch locationInView:self];
-        NSUInteger index = [self.buttons indexOfObjectPassingTest:^BOOL(UILabel *label, NSUInteger i, BOOL *stop) {
+        NSUInteger index = [self.buttons indexOfObjectPassingTest:^BOOL(UIButton *label, NSUInteger i, BOOL *stop) {
             return !label.hidden && CGRectContainsPoint(label.frame, p);
         }];
         if (index != NSNotFound) {
@@ -247,7 +291,7 @@ static const int keys[] = {SDLK_ESCAPE, SDLK_RETURN, SDLK_SPACE, SDLK_A, -SDL_BU
                 self.castAnchor = p;
                 self.aiming = NO;
             }
-            self.buttons[index].backgroundColor = [UIColor colorWithWhite:1 alpha:0.4];
+            self.buttons[index].highlighted = YES;
             Send((hp3 ? hp3Keys : hp2 ? hp2Keys : keys)[index], YES);
         } else if (!self.ring.hidden && CGRectContainsPoint(CGRectInset(self.ring.frame,-18,-18),p)) {
             if (self.stick) continue;
@@ -307,7 +351,7 @@ static const int keys[] = {SDLK_ESCAPE, SDLK_RETURN, SDLK_SPACE, SDLK_A, -SDL_BU
     for (NSNumber *index in self.held.allKeys) {
         if (touches && ![touches containsObject:self.held[index]]) continue;
         Send((hp3 ? hp3Keys : hp2 ? hp2Keys : keys)[index.unsignedIntegerValue], NO);
-        [self styleButton:index.unsignedIntegerValue];
+        self.buttons[index.unsignedIntegerValue].highlighted = NO;
         [self.held removeObjectForKey:index];
     }
     if (!touches) {
@@ -338,7 +382,6 @@ void InstallControls(UIView *view) {
         [controls.trailingAnchor constraintEqualToAnchor:view.trailingAnchor]
     ]];
     pad = controls;
-    if (hp3) pad.buttons[2].text = @"Use";
     [NSNotificationCenter.defaultCenter addObserver:controls selector:@selector(resign:)
         name:UIApplicationWillResignActiveNotification object:nil];
 }
@@ -382,7 +425,10 @@ void LayoutControls(CGRect field, CGRect controller, BOOL laptop) {
 void collection_update_controls(int playing, int tracing) {
     if (!pad || (pad.playing == playing && pad.tracing == tracing)) return;
     ReleaseControls();
-    if (hp3) pad.buttons[2].text = playing ? @"Use" : @"Skip";
+    if (hp3) {
+        pad.buttons[2].accessibilityLabel = playing ? @"Use" : @"Skip";
+        [pad styleButton:2];
+    }
     pad.playing = playing;
     pad.tracing = tracing;
     pad.ring.hidden = pad.knob.hidden = !playing;

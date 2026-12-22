@@ -1,8 +1,8 @@
 diff --git a/HP1.Core/HP1.Core.csproj b/HP1.Core/HP1.Core.csproj
-index 5f2850f..808f3d5 100644
+index 5f2850f..0411ae8 100644
 --- a/HP1.Core/HP1.Core.csproj
 +++ b/HP1.Core/HP1.Core.csproj
-@@ -9,6 +9,13 @@
+@@ -9,6 +9,14 @@
    </PropertyGroup>
    <ItemGroup>
      <Compile Include="Runtime/**/*.cs" />
@@ -12,6 +12,7 @@ index 5f2850f..808f3d5 100644
 +    <Compile Include="../../Mods/EncounterTuning.cs" />
 +    <Compile Include="../../Mods/PrepareOutfit.cs" />
 +    <Compile Include="../../Mods/SourceGames.cs" />
++    <Compile Include="../../Mods/ChamberSetup.cs" />
 +    <EmbeddedResource Include="../../Mods/Games.tsv" LogicalName="Collection.Games" />
      <!-- NOT ORIGINAL (author 2026-11-03): the OS font of CreateNativeFont ('MS Sans Serif', RU edition) is served by
           Philosopher (SIL OFL 1.1, Fonts/Philosopher-OFL.txt), shipped unmodified (author 2026-11-20). -->
@@ -2017,15 +2018,19 @@ index a7c121a..93166a8 100644
          // Quads 32×16 px, U 0..1 over a 2×1 texture (texel 0 black, texel 1 white), Opaque (branch 0, white colour):
          // S Smooth at x 0..32, P nearest at x 64..96. Column i samples u = (i + 0.5)/32: bilinear gives
 diff --git a/hpengine/ios/Info.plist b/hpengine/ios/Info.plist
-index 0c8fb7e..5a13ba1 100644
+index 0c8fb7e..d651aad 100644
 --- a/hpengine/ios/Info.plist
 +++ b/hpengine/ios/Info.plist
-@@ -2,12 +2,12 @@
+@@ -2,12 +2,16 @@
  <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
  <plist version="1.0">
  <dict>
 -    <!-- The names the macOS package uses (hpengine/Packaging/make_app.sh): HP1, "Harry Potter (HPEngine)"; the home
 -         screen shows about twelve characters, so it is "Harry Potter" there. -->
++    <key>CFBundleShortVersionString</key>
++    <string>1.0.2</string>
++    <key>CFBundleVersion</key>
++    <string>3</string>
      <key>CFBundleName</key>
 -    <string>HP1</string>
 +    <string>Wizardry</string>
@@ -2037,7 +2042,7 @@ index 0c8fb7e..5a13ba1 100644
      <key>UIDeviceFamily</key>
      <array>
          <integer>1</integer>
-@@ -34,6 +34,7 @@
+@@ -34,6 +38,7 @@
      <dict/>
      <key>UISupportedInterfaceOrientations</key>
      <array>
@@ -2045,7 +2050,7 @@ index 0c8fb7e..5a13ba1 100644
          <string>UIInterfaceOrientationLandscapeLeft</string>
          <string>UIInterfaceOrientationLandscapeRight</string>
      </array>
-@@ -42,7 +43,7 @@
+@@ -42,7 +47,7 @@
          <string>UIInterfaceOrientationLandscapeLeft</string>
          <string>UIInterfaceOrientationLandscapeRight</string>
      </array>

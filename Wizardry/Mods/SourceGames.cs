@@ -9,7 +9,7 @@ using System.Security.Cryptography;
 
 namespace HP1.Core;
 
-public static class SourceGames
+public static partial class SourceGames
 {
     sealed record Asset(int Year, string Path, long Length, string Digest);
     sealed record Input(long Length, Func<Stream> Open);
@@ -88,33 +88,10 @@ public static class SourceGames
                 var marker = required.Single(a => a.Path == key);
                 var roots = all.Keys.Where(k => (IgnoreCase.Equals(k, key) || k.EndsWith("/"+key, StringComparison.OrdinalIgnoreCase))
                         && all[k].Length == marker.Length).Select(k => k[..^key.Length]).ToList();
-                if (roots.Count != 1) throw new InvalidDataException(roots.Count > 1
-                    ? "More than one installation found. Choose just one game folder."
-                    : $"Choose the installed English PC game folder or its ZIP. Expected HP{year} {key}. Setup files need to be extracted first.");
-                var buffer = new byte[128*1024];
-                foreach (var a in required)
-                {
-                    string path = roots[0] + a.Path;
-                    if (!all.TryGetValue(path, out var input) && year == 1 && a.Path == "System/Default.ini")
-                        all.TryGetValue(roots[0] + "System/0/Default.ini", out input);
-                    if (input == null) throw new InvalidDataException($"Missing {a.Path}. Choose the complete installed game.");
-                    if (input.Length != a.Length) throw Invalid(a);
-                    string target = Path.Combine(stage, a.Path);
-                    Directory.CreateDirectory(Path.GetDirectoryName(target));
-                    using var src = input.Open();
-                    using var dst = new FileStream(target, FileMode.CreateNew, FileAccess.Write);
-                    using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                    long remaining = a.Length;
-                    while (remaining > 0)
-                    {
-                        int n = src.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
-                        if (n == 0) throw Invalid(a);
-                        hash.AppendData(buffer, 0, n);
-                        dst.Write(buffer, 0, n);
-                        remaining -= n;
-                    }
-                    if (src.ReadByte() != -1 || !IgnoreCase.Equals(Convert.ToHexString(hash.GetHashAndReset()), a.Digest)) throw Invalid(a);
-                }
+                if (year == 2 && roots.Count == 0)
+                    ImportChamberSetup(all, required, stage);
+                else
+                    ImportInstalled(year, all, roots, key, required, stage);
                 if (year > 1) File.WriteAllText(Path.Combine(stage, Identity(year)), Engine(year));
             }
             // Keep an incomplete earlier install intact. Carry HP1 profiles,
@@ -133,6 +110,42 @@ public static class SourceGames
             return 1 << (year - 1);
         }
         finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+    }
+
+    static void ImportInstalled(int year, Dictionary<string, Input> all, List<string> roots, string key, Asset[] required, string stage)
+    {
+        if (roots.Count != 1) throw new InvalidDataException(roots.Count > 1
+            ? "More than one installation found. Choose just one game folder."
+            : $"Choose the installed English PC game folder or its ZIP. Expected HP{year} {key}. Setup files need to be extracted first.");
+        var buffer = new byte[128*1024];
+        foreach (var a in required)
+        {
+            string path = roots[0] + a.Path;
+            if (!all.TryGetValue(path, out var input) && year == 1 && a.Path == "System/Default.ini")
+                all.TryGetValue(roots[0] + "System/0/Default.ini", out input);
+            if (input == null) throw new InvalidDataException($"Missing {a.Path}. Choose the complete installed game.");
+            CopyVerified(a, input, stage, buffer);
+        }
+    }
+
+    static void CopyVerified(Asset a, Input input, string stage, byte[] buffer)
+    {
+        if (input.Length != a.Length) throw Invalid(a);
+        string target = Path.Combine(stage, a.Path);
+        Directory.CreateDirectory(Path.GetDirectoryName(target));
+        using var src = input.Open();
+        using var dst = new FileStream(target, FileMode.CreateNew, FileAccess.Write);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        long remaining = a.Length;
+        while (remaining > 0)
+        {
+            int n = src.Read(buffer, 0, (int)Math.Min(buffer.Length, remaining));
+            if (n == 0) throw Invalid(a);
+            hash.AppendData(buffer, 0, n);
+            dst.Write(buffer, 0, n);
+            remaining -= n;
+        }
+        if (src.ReadByte() != -1 || !IgnoreCase.Equals(Convert.ToHexString(hash.GetHashAndReset()), a.Digest)) throw Invalid(a);
     }
 
     static InvalidDataException Invalid(Asset a) => new($"{a.Path} is damaged or from a different release. Use the original English PC files.");
