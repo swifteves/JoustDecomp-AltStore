@@ -1,3 +1,22 @@
+# Wizardry 1.0 release checks
+
+Checked on December 22, 2026 against the [AltStore Classic source format](https://faq.altstore.io/developers/make-a-source).
+
+* The Jaunt entry and its version history match the previous feed. Each app has a distinct identifier.
+* Wizardry’s bundle ID, version, build, minimum OS, IPA byte count and SHA-256 match the file in the release.
+* The ad-hoc signature passed strict verification for the app and embedded frameworks. The feed lists both signed memory entitlements. There are no usage-description keys or embedded provisioning profile.
+* The iPhone 18 Pro simulator displayed the shelf. A UIKit test host using the production viewport and controls verified portrait, landscape and return to portrait. SDL rejected the simulated Metal GPU for live gameplay. The test host displayed a Mac-rendered frame.
+* The development build opened on a physical iPhone. Installation and re-signing through AltStore remain untested.
+
+## SHA-256
+
+```
+fe23176c88593e3686dcfec509b80dc210dd1ce690c5dc384b5740df2175193c  Wizardry-1.0.ipa
+96b37686922698d86d9be86aa5d08469330cdeb69958b8e7614e76e711cc9d2d  Wizardry-1.0-source.tar.gz
+```
+
+---
+
 # AltStore Classic Validation Report
 
 **Status:** 0  

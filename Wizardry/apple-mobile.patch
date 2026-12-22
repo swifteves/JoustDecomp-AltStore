@@ -1,0 +1,2401 @@
+diff --git a/HP1.Core/HP1.Core.csproj b/HP1.Core/HP1.Core.csproj
+index 5f2850f..808f3d5 100644
+--- a/HP1.Core/HP1.Core.csproj
++++ b/HP1.Core/HP1.Core.csproj
+@@ -9,6 +9,13 @@
+   </PropertyGroup>
+   <ItemGroup>
+     <Compile Include="Runtime/**/*.cs" />
++    <Compile Include="../../Mods/ClassicHarry.cs" />
++    <Compile Include="../../Mods/CollectionTools.cs" />
++    <Compile Include="../../Mods/HeroMode.cs" />
++    <Compile Include="../../Mods/EncounterTuning.cs" />
++    <Compile Include="../../Mods/PrepareOutfit.cs" />
++    <Compile Include="../../Mods/SourceGames.cs" />
++    <EmbeddedResource Include="../../Mods/Games.tsv" LogicalName="Collection.Games" />
+     <!-- NOT ORIGINAL (author 2026-11-03): the OS font of CreateNativeFont ('MS Sans Serif', RU edition) is served by
+          Philosopher (SIL OFL 1.1, Fonts/Philosopher-OFL.txt), shipped unmodified (author 2026-11-20). -->
+     <EmbeddedResource Include="Fonts/Philosopher-Regular.ttf" LogicalName="HP1.Core.Fonts.Philosopher-Regular.ttf" />
+diff --git a/HP1.Core/Runtime/ObjectModel/UEClassRegistry.cs b/HP1.Core/Runtime/ObjectModel/UEClassRegistry.cs
+index 96a9e9d..2040d6f 100644
+--- a/HP1.Core/Runtime/ObjectModel/UEClassRegistry.cs
++++ b/HP1.Core/Runtime/ObjectModel/UEClassRegistry.cs
+@@ -1008,6 +1008,33 @@ namespace HP1.Core
+             return checked(r * 0x4fc);
+         }
+ 
++        // The mobile bundle carries only the sprite keys from the user's PC install.
++        // Read from the signed bundle so updates also work with existing Documents/game.
++        static Dictionary<string, uint> _bundledSpriteKeys;
++        internal static void ClearSpriteKeys() => _bundledSpriteKeys = null;
++        public static void WriteSpriteKeys(string enginePath, string output)
++        {
++            using var writer = new System.IO.BinaryWriter(System.IO.File.Create(output));
++            foreach (var entry in PeExports(enginePath))
++            {
++                if (!entry.Key.StartsWith("?PrivateStaticClass@A", StringComparison.Ordinal)
++                    || !entry.Key.EndsWith("@@0VUClass@@A", StringComparison.Ordinal)) continue;
++                writer.Write(entry.Key);
++                writer.Write(entry.Value);
++            }
++            if (writer.BaseStream.Position == 0) throw new System.IO.InvalidDataException("No native sprite keys in " + enginePath);
++        }
++
++        public static void LoadBundledSpriteKeys(string path)
++        {
++            using var reader = new System.IO.BinaryReader(System.IO.File.OpenRead(path));
++            var keys = new Dictionary<string, uint>(StringComparer.Ordinal);
++            while (reader.BaseStream.Position < reader.BaseStream.Length)
++                keys.Add(reader.ReadString(), reader.ReadUInt32());
++            if (keys.Count == 0) throw new System.IO.InvalidDataException("Empty sprite key table");
++            _bundledSpriteKeys = keys;
++        }
++
+         Dictionary<string, uint> _engineExports;
+         int NativeClassAddress(UClass c)
+         {
+@@ -1015,7 +1042,9 @@ namespace HP1.Core
+             {
+                 string dir = FindPackage("Engine")?.PackageDirectory
+                     ?? throw new InvalidOperationException("DrawFrame sprite sort: Engine package not loaded (Engine.dll location)");
+-                _engineExports = PeExports(System.IO.Path.Combine(dir, "Engine.dll"));
++                string path = System.IO.Path.Combine(dir, "Engine.dll");
++                _engineExports = _bundledSpriteKeys != null && !System.IO.File.Exists(path)
++                    ? _bundledSpriteKeys : PeExports(path);
+             }
+             string sym = "?PrivateStaticClass@A" + c.Name + "@@0VUClass@@A";
+             if (_engineExports.TryGetValue(sym, out uint addr)) return unchecked((int)addr);
+diff --git a/HP1.Core/Runtime/ObjectModel/UEObject.cs b/HP1.Core/Runtime/ObjectModel/UEObject.cs
+index 792f705..6c6e82f 100644
+--- a/HP1.Core/Runtime/ObjectModel/UEObject.cs
++++ b/HP1.Core/Runtime/ObjectModel/UEObject.cs
+@@ -166,6 +166,7 @@ namespace HP1.UEScript
+         // shipped needs a specific level (a native reading an engine field by offset) asks
+         // PropKey explicitly. The cache snapshot is read WITHOUT a lock: a published dictionary
+         // never changes, a new class publishes a copy (hundreds of classes, one miss per class).
++        internal static void ClearSessionCaches() { _shadowByClass.Clear(); _structDefaultCache.Clear(); }
+         static Dictionary<UClass, Dictionary<string, string>> _shadowByClass = new(UERefComparer<UClass>.Instance);
+         static readonly object _shadowLock = new();
+ 
+diff --git a/HP1.Core/Runtime/ObjectModel/UEProps.cs b/HP1.Core/Runtime/ObjectModel/UEProps.cs
+index d2a0205..3faff40 100644
+--- a/HP1.Core/Runtime/ObjectModel/UEProps.cs
++++ b/HP1.Core/Runtime/ObjectModel/UEProps.cs
+@@ -136,6 +136,8 @@ namespace HP1.UEScript
+         // UProperty id (bytecode addresses a slot by declaration, not by name).
+         static readonly Dictionary<UProperty, int> _propIds = new(UERefComparer<UProperty>.Instance);
+         static UProperty[] _props = new UProperty[1024];
++        // String keys are also held by static PK fields and must stay stable.
++        internal static void ClearDeclarations() { _propIds.Clear(); Array.Clear(_props); }
+         public static int PropId(UProperty p)
+         {
+             lock (_propIds)
+@@ -275,6 +277,10 @@ namespace HP1.UEScript
+         // Shared layout for objects with no class and no known struct.
+         public static readonly UEPropLayout Loose = new UEPropLayout(null, "<loose>");
+ 
++        internal static void EndSession()
++        {
++            _byClass.Clear(); _byStruct.Clear(); _byStructSnap.Clear(); _byName.Clear();
++        }
+         public static UEPropLayout ForClass(UClass cls)
+         {
+             if (cls is null) return Loose;
+diff --git a/HP1.Core/Runtime/Render/ShippedLayout.cs b/HP1.Core/Runtime/Render/ShippedLayout.cs
+index 03b1c54..b75a17d 100644
+--- a/HP1.Core/Runtime/Render/ShippedLayout.cs
++++ b/HP1.Core/Runtime/Render/ShippedLayout.cs
+@@ -43,6 +43,7 @@ namespace HP1.UEScript.Render
+         public static int ObjectSize => UEGameProfile.Current.Game == UEEdition.Game.HP3 ? 0x2c : 0x28;
+ 
+         static readonly Dictionary<string, ShippedStructLayout> _structs = new(StringComparer.OrdinalIgnoreCase);
++        internal static void ClearLayouts() { _classes.Clear(); _structs.Clear(); }
+         static readonly Dictionary<UClass, ShippedStructLayout> _classes = new(UERefComparer<UClass>.Instance);
+ 
+         static int Align(int x, int a) => (x + a - 1) & ~(a - 1);
+diff --git a/HP1.Core/Runtime/Render/UE2ActorRender.cs b/HP1.Core/Runtime/Render/UE2ActorRender.cs
+index 293a18d..2a1e0b4 100644
+--- a/HP1.Core/Runtime/Render/UE2ActorRender.cs
++++ b/HP1.Core/Runtime/Render/UE2ActorRender.cs
+@@ -41,6 +41,7 @@ namespace HP1.UEScript.Render
+             rev.GetOrCreateValue(a).Value++;
+             if (a.GetProp(PK.AntiPortal) != null) AntiPortalCleared?.Invoke(a);
+         }
++        internal static void EndSession() => AntiPortalCleared = null;
+         internal static event Action<UEObject> AntiPortalCleared;
+     }
+ 
+@@ -143,7 +144,8 @@ namespace HP1.UEScript.Render
+         public int FrameNumber;                          // [0x109422ec]: RenderLevel's stamp, + 1 per call [0x104be5b6]
+         public readonly SortedDictionary<string, int> Skipped = new(StringComparer.Ordinal);   // actors left undrawn, why
+ 
+-        public UE2LevelRender(IUE2ActorAssets assets) { A = assets; UE2RenderRevision.AntiPortalCleared += AntiPortalCleared; }   // ponytail: never unsubscribed (one level render per frame host)
++        public UE2LevelRender(IUE2ActorAssets assets) { A = assets; UE2RenderRevision.AntiPortalCleared += AntiPortalCleared; }
++        internal void Detach() => UE2RenderRevision.AntiPortalCleared -= AntiPortalCleared;
+ 
+         UEObject ZoneActor(int zone) => A.Model.Zones[zone].ZoneActor is int z and > 0 ? A.MapObject(z) ?? A.LevelInfo : A.LevelInfo;
+ 
+diff --git a/HP1.Core/Runtime/Render/UE2ActorSprite.cs b/HP1.Core/Runtime/Render/UE2ActorSprite.cs
+index 1784310..91bc7e6 100644
+--- a/HP1.Core/Runtime/Render/UE2ActorSprite.cs
++++ b/HP1.Core/Runtime/Render/UE2ActorSprite.cs
+@@ -23,6 +23,7 @@ namespace HP1.UEScript.Render
+         // DAT_109332ac: the one UFinalBlend the sprite draw makes on its first textured call (StaticConstructObject in the
+         // transient package: the class defaults) and rewrites per call; a Style the switch does not name leaves the last
+         // call's FrameBufferBlending / flags / AlphaRef in place. Process-wide, as the original's static.
++        internal static void EndSession() => s_blend = null;
+         static UE2CanvasFinalBlend s_blend;
+ 
+         // FDynamicActor's sprite vertex stream [vtable 0x10675f84, built on the stack]: GetRevision 1 [0x10499090], GetSize 0x60
+diff --git a/HP1.Core/Runtime/Render/UE2EmitterViews.cs b/HP1.Core/Runtime/Render/UE2EmitterViews.cs
+index 044fe0d..f02497d 100644
+--- a/HP1.Core/Runtime/Render/UE2EmitterViews.cs
++++ b/HP1.Core/Runtime/Render/UE2EmitterViews.cs
+@@ -20,6 +20,15 @@ namespace HP1.UEScript.Render
+         static readonly ConditionalWeakTable<UEObject, UE2Actor> _actors = new();
+         static readonly ConditionalWeakTable<UEObject, UE2ParticleEmitter> _emitters = new();
+ 
++        // Class-default emitters can outlive a map. Move their environment
++        // without replaying PostLoad, which would advance the game RNG.
++        internal static void Travel(IUE2EmitterWorld previous, IUE2EmitterWorld current)
++        {
++            foreach (var pair in _emitters)
++                if (ReferenceEquals(pair.Value.Env, previous))
++                    pair.Value.Env = current;
++        }
++
+         // An actor object's view: an AEmitter view for an Emitter, else the plain AActor view.
+         public static UE2Actor Actor(UEObject o) => o is null ? null : _actors.GetValue(o, x =>
+         {
+diff --git a/HP1.Core/Runtime/Render/UE2Projector.cs b/HP1.Core/Runtime/Render/UE2Projector.cs
+index fc6ceb4..e0b0fc5 100644
+--- a/HP1.Core/Runtime/Render/UE2Projector.cs
++++ b/HP1.Core/Runtime/Render/UE2Projector.cs
+@@ -612,6 +612,10 @@ namespace HP1.UEScript.Render
+         // pointer registered by FUN_103f44a0 [thunk 0x10301217]) and rewrites at every call: process globals
+         // [0x109332a4] / [0x109332a0] / [0x1093329c] in the original, statics here. Their names are the unique names
+         // StaticConstructObject gives NAME_None (nothing reads them).
++        internal static void ClearLevelMaterials()
++        {
++            foreach (var m in ProjectorMaterials) { m.R.Clear(); m.BindMemo = null; }
++        }
+         static readonly UEMaterialNode[] ProjectorMaterials = { NewProjectorMaterial(), NewProjectorMaterial(), NewProjectorMaterial() };
+         static UEMaterialNode NewProjectorMaterial() => new() { Id = "ProjectorMaterial", Classes = new[] { "ProjectorMaterial", "RenderedMaterial", "Material" } };
+         static readonly string[] MatrixKeys = BuildMatrixKeys();
+diff --git a/HP1.Core/Runtime/Render/UE2ProjectorBatch.cs b/HP1.Core/Runtime/Render/UE2ProjectorBatch.cs
+index 14ed13b..0c66cdb 100644
+--- a/HP1.Core/Runtime/Render/UE2ProjectorBatch.cs
++++ b/HP1.Core/Runtime/Render/UE2ProjectorBatch.cs
+@@ -248,6 +248,15 @@ namespace HP1.UEScript.Render
+         // properties: every field it does not write stays 0) with bStaticProjector (+0xcc 0x20).
+         static readonly UEMaterialNode BatchMaterial = new() { Id = "ProjectorMaterial", Classes = new[] { "ProjectorMaterial", "RenderedMaterial", "Material" } };
+ 
++        internal static void ClearLevelMaterials()
++        {
++            // Projected and BaseMaterial can retain the whole last render
++            // list through a material's binder, including its interpreter.
++            BatchMaterial.R.Clear();
++            BatchMaterial.BindMemo = null;
++            UE2ProjectorRenderInfo.ClearLevelMaterials();
++        }
++
+         // Original: Engine.dll not exported: FUN_104a5e20 [HP3 0x104a5e20] (FProjectorRenderBatch::Render, thunk 0x103089fe;
+         // called by RenderLevel 0x104bffb8 / 0x104c0442): the material's Projected (+0x40) = +0x10, BaseMaterial (+0x44) =
+         // +0xc, BaseMaterialBlending (+0x48) = +0x14, FrameBufferBlending (+0x49) = +0x18, bStaticProjector set, bTwoSided
+diff --git a/HP1.Core/Runtime/Render/UE2RenderInterface.cs b/HP1.Core/Runtime/Render/UE2RenderInterface.cs
+index ec73578..cc31662 100644
+--- a/HP1.Core/Runtime/Render/UE2RenderInterface.cs
++++ b/HP1.Core/Runtime/Render/UE2RenderInterface.cs
+@@ -220,6 +220,9 @@ namespace HP1.UEScript.Render
+             return n;
+         }
+         static readonly UEMaterialNode TerrainMaterialNode = new() { Id = "TerrainMaterial", Classes = new[] { "TerrainMaterial", "RenderedMaterial", "Material" } };
++        // The shared compiler flags persist, but layer textures belong to the
++        // current terrain. An indoor map may never bind a new terrain batch.
++        internal static void ClearTerrainLayers() => TerrainMaterialNode.R.Clear();
+ 
+         // UShadowBitmapMaterial::Get (UE2ShadowBitmap.Get): the list SetMaterial records on and the material's node
+         public Func<UE2RenderList, UEMaterialNode, UEMaterialNode> ShadowGet;
+diff --git a/HP1.Core/Runtime/Render/UEHp3FrameHost.cs b/HP1.Core/Runtime/Render/UEHp3FrameHost.cs
+index f324742..b70cb64 100644
+--- a/HP1.Core/Runtime/Render/UEHp3FrameHost.cs
++++ b/HP1.Core/Runtime/Render/UEHp3FrameHost.cs
+@@ -41,6 +41,7 @@ public sealed class UEHp3FrameHost : IUE2ActorAssets
+     UE2LevelRender actorRender;                     // the running level's render data (ULevel::BuildRenderData at the first frame)
+     UEObject levelInfoNow;
+     public SortedDictionary<string, int> ActorsSkipped => actorRender?.Skipped;   // actors left undrawn this frame, why
++    internal void Detach() => actorRender?.Detach();
+ 
+     // eliminated: the map exports LoadMap's CollectGarbage removed (UEHp3Boot.Eliminated; null: none, the Entry map)
+     public UEHp3FrameHost(string root, UEClassRegistry reg, UEPackageReader reader, UE2Model model, Func<int, UEObject> mapObject, Func<int, bool> eliminated = null)
+@@ -390,6 +391,7 @@ public sealed class UEHp3FrameHost : IUE2ActorAssets
+         if (o is UE2BspLightPass.AttenuationTexture at) return at.Image;
+         if (o is UE2RenderTarget rt) return rt.Image();
+         if (o is UEMaterialPass.AttenuationCube cube) return cube.Image;
++        if (ClassicHarry.Image(o) is { } classic) return classic;
+         if (UE2SolidColorProxy.ImageOf(o) is { } solid) return solid;   // Core's solid colour proxy (the screen flash)
+         if (o is not UEMaterialNode n || !n.IsA("Texture")) return null;
+         if (madeImages.TryGetValue(n, out var made)) return made;
+diff --git a/HP1.Core/Runtime/Render/UEHp3ViewCut.cs b/HP1.Core/Runtime/Render/UEHp3ViewCut.cs
+index 4123f30..6f433bb 100644
+--- a/HP1.Core/Runtime/Render/UEHp3ViewCut.cs
++++ b/HP1.Core/Runtime/Render/UEHp3ViewCut.cs
+@@ -13,6 +13,7 @@ namespace HP1.UEScript.Render
+ {
+     public static class UEHp3ViewCut
+     {
++        internal static void EndSession() { _snapped.Clear(); _lastView = null; _hold = 0; _fov = false; }
+         static readonly HashSet<UEObject> _snapped = new(ReferenceEqualityComparer.Instance);
+         static UEObject _lastView;
+         static int _hold;
+diff --git a/HP1.Core/Runtime/VM/UEInterpreter.Plan.cs b/HP1.Core/Runtime/VM/UEInterpreter.Plan.cs
+index 7d7826b..587228d 100644
+--- a/HP1.Core/Runtime/VM/UEInterpreter.Plan.cs
++++ b/HP1.Core/Runtime/VM/UEInterpreter.Plan.cs
+@@ -110,7 +110,7 @@ namespace HP1.UEScript
+                 if (!ReferenceEquals(lay, _lay)) { _slot = lay.SlotForProp(pr.PropId); _lay = lay; }
+                 object val = props.GetSlot(_slot);
+                 if (val is null && pr.Special != UEPropRef.None) return InstanceVariableEval(it, f, Tok).Value;
+-                return val;
++                return it.Hero.Enabled ? it.Hero.Read(ctx, pr.Name, val) : val;
+             }
+             internal override UELValueRef LEval(UEInterpreter it, UEFrame f) => it.InstanceLValue(f, Tok);
+         }
+diff --git a/HP1.Core/Runtime/VM/UEInterpreter.TokenHandlers.cs b/HP1.Core/Runtime/VM/UEInterpreter.TokenHandlers.cs
+index bb2e8be..b39e9f2 100644
+--- a/HP1.Core/Runtime/VM/UEInterpreter.TokenHandlers.cs
++++ b/HP1.Core/Runtime/VM/UEInterpreter.TokenHandlers.cs
+@@ -870,6 +870,7 @@ namespace HP1.UEScript
+                 else if (pr.Special == UEPropRef.XLevel)
+                     val = interp.XLevel;
+             }
++            if (interp.Hero.Enabled) val = interp.Hero.Read(ctx, name, val);
+             return new UEEvalResult { Value = val, Result = UEStmtResult.Next };
+         }
+ 
+diff --git a/HP1.Core/Runtime/VM/UEInterpreter.cs b/HP1.Core/Runtime/VM/UEInterpreter.cs
+index 173bed2..9b51a5a 100644
+--- a/HP1.Core/Runtime/VM/UEInterpreter.cs
++++ b/HP1.Core/Runtime/VM/UEInterpreter.cs
+@@ -96,6 +96,15 @@ namespace HP1.UEScript
+         // Dedup for the per-frame "Accessed None" diagnostic: UE1 logs Accessed None and
+         // continues, and faithful unguarded reads (e.g. BaseCam.CheckPosition's debug-string
+         // PossibleVictim.Name with a clear view) repeat every frame. Log each site once.
++        internal static void EndSession()
++        {
++            PackageObject = null;
++            _texProxies.Clear(); _proxyByRef.Clear(); _proxyByRefSpelling.Clear();
++            _resourcePackagesByPath.Clear(); _tokenKinds.Clear();
++            _emptyBody.Clear(); _paramDescs.Clear(); _labelCache.Clear();
++            _offsetMapCache.Clear(); _propRefs.Clear();
++            _loggedAccessedNone.Clear();
++        }
+         static readonly HashSet<string> _loggedAccessedNone = new();
+         // Counts execContext / execClassContext steps on None (GProperty = GPropAddr = NULL, the member skipped). A static
+         // array element reads it around its array operand: a None context there leaves execArrayElement no property.
+diff --git a/HP1.Core/Runtime/VM/UENativesCore.cs b/HP1.Core/Runtime/VM/UENativesCore.cs
+index 8a798c4..6f611d3 100644
+--- a/HP1.Core/Runtime/VM/UENativesCore.cs
++++ b/HP1.Core/Runtime/VM/UENativesCore.cs
+@@ -1408,7 +1408,7 @@ namespace HP1.UEScript
+             Pair(256, "Sleep", (interp, frame, args) =>
+             {
+                 frame.LatentState = LatentRunState.Sleep;
+-                frame.SleepTimeLeft = UEInterpreter.AsFloat(args.Length > 0 ? args[0] : null);
++                frame.SleepTimeLeft = interp.Hero.CombatWait(frame.Object, UEInterpreter.AsFloat(args.Length > 0 ? args[0] : null));
+                 return null;
+             });
+             // Original: Engine.dll ?execSetTimer@AActor@@QAEXAAUFFrame@@QAX@Z [HP3 0x104d1770]
+diff --git a/HP1.Core/Runtime/VM/UEPortScriptOverrides.cs b/HP1.Core/Runtime/VM/UEPortScriptOverrides.cs
+index 6552827..b0d5692 100644
+--- a/HP1.Core/Runtime/VM/UEPortScriptOverrides.cs
++++ b/HP1.Core/Runtime/VM/UEPortScriptOverrides.cs
+@@ -76,6 +76,8 @@ namespace HP1.UEScript
+         // profile's (UEGameProfile.Overrides); HP2's is HP2Table below.
+         internal static readonly (string Class, string Function, Handler Body)[] HP1Table =
+         {
++            ("baseHarry", "TakeDamage", HeroMode.Hit),
++            ("baseHarry", "AddHealth", HeroMode.Frog),
+             ("FEOptionsPage", "IsSupportedResolution", (interp, self, args, original) => true),
+             ("HPMenuOptionComboList", "BeforePaint", ComboListBeforePaint),
+             ("UWindowVScrollBar", "Paint", ScrollBarPaint),
+@@ -95,8 +97,33 @@ namespace HP1.UEScript
+             ("FEBook", "ChangePage", ChangePageClosesComboList),
+             ("FEBook", "KeyEvent", KeySkipsSplash),
+             ("FEStoryBookPage", "KeyEvent", SpaceSkipsStoryPage),
++            ("PlayerWalking", "ProcessMove", MobileWalking),
+         };
+ 
++        // HP1 zeros aStrafe in PlayerWalking.PlayerMove unless airborne or in
++        // a special camera mode. Restore the stick's lateral acceleration at
++        // ProcessMove, before the normal jump, animation and physics handling.
++        static object MobileWalking(UEInterpreter interp, UEObject self, object[] args, Func<object> original)
++        {
++            if (interp.Natives is not UEGameEngineNatives host || !ReferenceEquals(self, host.Runtime.LocalPlayer))
++                return original();
++            float side = host.Runtime.Input.MobileWalkStrafe;
++            if (side != 0f
++                && UEInterpreter.ToInt(self.GetProp("Physics")) == 1
++                && !UEInterpreter.ToBool(self.GetProp("bLockedOnTarget"))
++                && !UEInterpreter.ToBool(self.GetProp("bFixedFaceDirection"))
++                && !UEInterpreter.ToBool(self.GetProp("bKeepStationary"))
++                && args.Length > 1 && args[1] is UEVector acceleration)
++            {
++                var yaw = UEValue.AsRotator(self.GetProp("Rotation")).Yaw;
++                if (UEInterpreter.ToBool(self.GetProp("bScreenRelativeMovement")) && self.GetProp("Cam") is UEObject cam)
++                    yaw = UEValue.AsRotator(cam.GetProp("Rotation")).Yaw;
++                if (UEInterpreter.ToBool(self.GetProp("bReverseInput"))) side = -side;
++                args[1] = acceleration + UEValue.GetAxes(new UERotator(0, yaw, 0)).Y * (side * 0.08f);
++            }
++            return original();
++        }
++
+         // The overrides of HP2's scripts (hgame.u), by author decision 2026-11-16 (NOT ORIGINAL): FESoundVideoPage's
+         // "Video" column as HP1's — the resolution list offers every device mode (rebuilt after the shipped body: its filter
+         // IsSupportedResolution keeps 640x480/800x600/1024x768, and its split loop adds only tokens followed by a space, so
+@@ -121,6 +148,8 @@ namespace HP1.UEScript
+         // Options/Video page's rows are the first comment's (line hp2/ingame-video).
+         internal static readonly (string Class, string Function, Handler Body)[] HP2Table =
+         {
++            ("harry", "TakeDamage", HeroMode.Hit),
++            ("Duellist", "DeltaHealth", HeroMode.Duel),
+             ("FESoundVideoPage", "LoadAvailableSettings", Hp2VideoLoadSettings),
+             ("FESoundVideoPage", "SettingsChanged", OptionsSettingsChanged),
+             ("UWindowWindow", "PaintClients", Hp2VideoPaintClients),
+@@ -154,6 +183,7 @@ namespace HP1.UEScript
+         // "x32") see the 32-bit branch: the text is never BitDepthText[0].
+         internal static readonly (string Class, string Function, Handler Body)[] HP3Table =
+         {
++            ("HPHeroPawn", "TakeDamage", HeroMode.Hit),
+             ("Tab_OptionsSoundVid", "TabOptions_OnLoadINI", Hp3VideoLoadIni),
+             ("Tab_OptionsSoundVid", "TabOptions_OnChange", Hp3VideoOnChange),
+             // DECISIONS 2026-12-13 "HP3 Options: the hidden settings" (UEPortScriptOverrides.Hp3Options.cs)
+@@ -1643,6 +1673,12 @@ namespace HP1.UEScript
+         // Cache keyed by the function itself: the check runs on every script call, so it
+         // is read WITHOUT a lock — a published snapshot never changes, a new function
+         // publishes a copy.
++        internal static void ClearBindings()
++        {
++            _byFunction.Clear();
++            _version++;
++            Hp3TouchKept = (mover, touched) => true;
++        }
+         static Dictionary<UFunction, Handler> _byFunction = new(UERefComparer<UFunction>.Instance);
+         static readonly object _lock = new object();
+         // Moved by the test seam below, the only writer that changes an answer already given (TryGet and Warm only add
+diff --git a/HP1.Core/Runtime/VM/UEWorldFrameProducer.cs b/HP1.Core/Runtime/VM/UEWorldFrameProducer.cs
+index ca6beb0..882e657 100644
+--- a/HP1.Core/Runtime/VM/UEWorldFrameProducer.cs
++++ b/HP1.Core/Runtime/VM/UEWorldFrameProducer.cs
+@@ -66,6 +66,7 @@ namespace HP1.UEScript
+             => (frameX == _viewportX ? _screenX : Math.Min(frameX * _canvasScale, _screenX),
+                 frameY == _viewportY ? _screenY : Math.Min(frameY * _canvasScale, _screenY));
+         public int CanvasScale => _canvasScale;
++        public (int W, int H) ScreenPixels => (_screenX, _screenY);
+         // The canvas size is READ by probing the real window (HP1ViewportProbe), which checks
+         // the link "applied window size == frame canvas".
+         public int ViewportX => _viewportX;
+diff --git a/HP1.Core/Runtime/VM/WorldFrame.cs b/HP1.Core/Runtime/VM/WorldFrame.cs
+index 501567d..f53c3b7 100644
+--- a/HP1.Core/Runtime/VM/WorldFrame.cs
++++ b/HP1.Core/Runtime/VM/WorldFrame.cs
+@@ -2137,7 +2137,8 @@ namespace HP1.UEScript
+                     if (c.FrameProjStamp != stamp) { c.FrameProjStamp = stamp; Put(c); }
+             if (n < list.Count) list.RemoveRange(n, list.Count - n);
+             bool paused = !string.IsNullOrEmpty(actors0?.GetProp(PK.Pauser)?.ToString());
+-            bool tracing = string.Equals(player?.CurrentStateName, "SpellLearning", System.StringComparison.OrdinalIgnoreCase);
++            // HP2 lessons use the directional buttons, so keep the touch stick available.
++            bool tracing = UEGameProfile.Current.Game == UEEdition.Game.HP1 && string.Equals(player?.CurrentStateName, "SpellLearning", System.StringComparison.OrdinalIgnoreCase);
+             bool control = player is { Destroyed: false } && !paused && drawWorld && !tracing
+                 && !UEInterpreter.ToBool((player.GetProp(PK.myHUD) as UEObject)?.GetProp(PK.bCutSceneMode))
+                 && !UEInput.MenuActive((player.GetProp(PK.Player) as UEObject)?.GetProp(PK.Console) as UEObject);
+diff --git a/HP1.Core/Runtime/World/UE2Mesh.cs b/HP1.Core/Runtime/World/UE2Mesh.cs
+index b76079a..1f8de3c 100644
+--- a/HP1.Core/Runtime/World/UE2Mesh.cs
++++ b/HP1.Core/Runtime/World/UE2Mesh.cs
+@@ -92,6 +92,7 @@ namespace HP1.Core
+ 
+     public sealed class UE2SkeletalMesh : UE2LodMesh
+     {
++        internal ClassicHarry Outfit;
+         public UEVector[] Vectors1FC;                // +0x1fc
+         public FSkelBone[] Bones1E0;                 // +0x1e0
+         public int Object220;                        // +0x220 (object)
+diff --git a/HP1.Core/Runtime/World/UE2SkeletalRender.cs b/HP1.Core/Runtime/World/UE2SkeletalRender.cs
+index 312277f..29630c0 100644
+--- a/HP1.Core/Runtime/World/UE2SkeletalRender.cs
++++ b/HP1.Core/Runtime/World/UE2SkeletalRender.cs
+@@ -261,7 +261,7 @@ namespace HP1.Core
+             bool draw = view.Vp110 == 0;
+             ri.SetTransform(0, M, ri.InterpActor);
+ 
+-            FSkelLodModel L = mesh.LodModels1F0[inst.CurrentLOD];
++            FSkelLodModel L = mesh.Outfit?.Lod ?? mesh.LodModels1F0[inst.CurrentLOD];
+             int smooth = L.Sections1C?.Length ?? 0, rigid = L.Sections28?.Length ?? 0;
+             if (draw)
+             {
+@@ -286,7 +286,7 @@ namespace HP1.Core
+                         // NOT ORIGINAL, allocation only: the skinned vertices go into a buffer no held frame carries (UE2FrameRecycle)
+                         // and the replaced one is retired: only finished frames still carry it
+                         float[] old = pe.Data;
+-                        pe.Data = UE2SkeletalSkin.Skin(mesh, inst.BoneCoords, inst.CurrentLOD, UE2FrameRecycle.RentFloats(Math.Max(0, L.Int18) * 8));
++                        pe.Data = UE2SkeletalSkin.Skin(mesh, inst.BoneCoords, inst.CurrentLOD, UE2FrameRecycle.RentFloats(Math.Max(0, L.Int18) * 8), L);
+                         pe.DataRevision = rev;
+                         UE2FrameRecycle.RetireFloats(old);
+                     }
+@@ -308,7 +308,7 @@ namespace HP1.Core
+                     {
+                         FSkelLodSection sec = L.Sections1C[s];
+                         if (sec.Word12 == 0) continue;
+-                        object mat = GetMaterial(mesh, meshMaterial, mesh.ItemsD0[sec.Word00].Int04, a);
++                        object mat = mesh.Outfit?.Materials[sec.Word00] ?? GetMaterial(mesh, meshMaterial, mesh.ItemsD0[sec.Word00].Int04, a);
+                         ri.SetMaterial(mat);
+                         ri.DrawPrimitive(0, first, sec.Word12, sec.Word04, sec.Word06);
+                         // [0x104f14bc..0x104f1703] with base projectors or a projector list, not wire (refused above) and ShowFlags
+diff --git a/HP1.Core/Runtime/World/UE2SkeletalSkin.cs b/HP1.Core/Runtime/World/UE2SkeletalSkin.cs
+index b7404c4..171c72f 100644
+--- a/HP1.Core/Runtime/World/UE2SkeletalSkin.cs
++++ b/HP1.Core/Runtime/World/UE2SkeletalSkin.cs
+@@ -77,9 +77,9 @@ namespace HP1.Core
+         }
+         // into: a buffer to write the output into when it is exactly the LOD's vertex count x 8 floats (UE2FrameRecycle: every
+         // float of it is written below, as a new array's would be); null or another length: a new array
+-        public static float[] Skin(UE2SkeletalMesh mesh, FCoords[] boneCoords, int lod, float[] into = null)
++        public static float[] Skin(UE2SkeletalMesh mesh, FCoords[] boneCoords, int lod, float[] into = null, FSkelLodModel drawModel = null)
+         {
+-            FSkelLodModel L = mesh.LodModels1F0[lod];
++            FSkelLodModel L = drawModel ?? mesh.LodModels1F0[lod];
+             FCoords[] refInv = RefPoseInverse(mesh);
+             // per bone: bone FCoords (+0xbc) times the inverse reference pose, 12 floats (origin, X, Y, Z)
+             // m and cache are scratch of this call (never returned): reused per thread by exact length (the same bounds as a new
+diff --git a/HP1.Core/Runtime/World/UEActorGraphLoader.cs b/HP1.Core/Runtime/World/UEActorGraphLoader.cs
+index b1f064e..dae44df 100644
+--- a/HP1.Core/Runtime/World/UEActorGraphLoader.cs
++++ b/HP1.Core/Runtime/World/UEActorGraphLoader.cs
+@@ -269,6 +269,7 @@ namespace HP1.UEScript
+         // actors remain resource references, as DecodeValue returns them.
+         // Both caches are keyed by the PHYSICAL file (UEClassRegistry.PhysicalPath): the same package through a
+         // symlinked directory is one parse and one reader.
++        internal static void ClearPackages() => _exportPackages.Clear();
+         static readonly Dictionary<string, UnrealPackage> _exportPackages = new(StringComparer.OrdinalIgnoreCase);
+         // One reader per package path: it is immutable, and creating one per resource re-read the
+         // whole .utx file each time (~520 MB of garbage in the first seconds of Lev3_Troll —
+diff --git a/HP1.Core/Runtime/World/UEBspCollision.BoxSweep.cs b/HP1.Core/Runtime/World/UEBspCollision.BoxSweep.cs
+index 1c94e4a..67de7d2 100644
+--- a/HP1.Core/Runtime/World/UEBspCollision.BoxSweep.cs
++++ b/HP1.Core/Runtime/World/UEBspCollision.BoxSweep.cs
+@@ -44,6 +44,7 @@ namespace HP1.UEScript
+             private bool _hasCoords;                          // +0x8 Actor != null
+             private BrushCoords _coords;                      // +0xc ToWorld coords
+ 
++            internal static void Clear() => t_free = null;
+             [ThreadStatic] private static BoxSweep t_free;
+ 
+             public static BoxSweep Acquire(HeadlessBspModel m, Vector3 from, Vector3 to, Vector3 extent,
+diff --git a/HP1.Core/Runtime/World/UEBspCollision.cs b/HP1.Core/Runtime/World/UEBspCollision.cs
+index 75424ba..9b76303 100644
+--- a/HP1.Core/Runtime/World/UEBspCollision.cs
++++ b/HP1.Core/Runtime/World/UEBspCollision.cs
+@@ -151,10 +151,12 @@ public sealed partial class HeadlessBspModel
+     public int[] RawZoneActors => _zoneActors;
+     public int LeafHullValueCount => _leafHulls.Length;
+ 
+-    // One UELib load per map path, shared by every model entry point: repeat
+-    // UnrealLoader.LoadPackage calls print package headers to stdout (journal
+-    // noise) and re-read the whole file.
+-    private static readonly Dictionary<string, (UnrealPackage Package, byte[] Bytes)> _packageCache = new(StringComparer.OrdinalIgnoreCase);
++        // One UELib load per map path, shared by every model entry point: repeat
++        // UnrealLoader.LoadPackage calls print package headers to stdout (journal
++        // noise) and re-read the whole file.
++        private static readonly Dictionary<string, (UnrealPackage Package, byte[] Bytes)> _packageCache = new(StringComparer.OrdinalIgnoreCase);
++
++        internal static void ClearPackages() { _packageCache.Clear(); BoxSweep.Clear(); }
+ 
+     private readonly struct Plane
+     {
+diff --git a/HP1.Core/Runtime/World/UEConfig.cs b/HP1.Core/Runtime/World/UEConfig.cs
+index ed3103b..ad7d6b6 100644
+--- a/HP1.Core/Runtime/World/UEConfig.cs
++++ b/HP1.Core/Runtime/World/UEConfig.cs
+@@ -548,8 +548,8 @@ namespace HP1.UEScript
+         }
+ 
+         // NOT ORIGINAL (author 2026-12-10): multisample anti-aliasing of the 3D world in Enhanced visuals (D3DDrv draws
+-        // single-sampled). 1, 2, 4 or 8 samples (1 — off); missing key or any other value — 8, the renderer lowers it to the
+-        // device's maximum on every device (author 2026-12-10: no per-device default). No menu item.
++        // single-sampled). 1, 2, 4 or 8 samples (1 — off). Default to 2 on iOS to keep
++        // room for level transitions at native display resolution, 8 elsewhere.
+         // NOT ORIGINAL (author 2026-12-12, after playing it on the Steam Deck): the Core tick rate. 30 — ticks of 1/30 s (the
+         // original's DeltaTime on a 30 fps machine; the ~45 bytecode places that count a step per tick then run as they did
+         // there), 60 — the port's fixed 60 Hz; missing or any other value — null: automatic, by the measured Core tick (the frontend).
+@@ -559,7 +559,7 @@ namespace HP1.UEScript
+         public const string MsaaKey = "Msaa";
+         public int Msaa
+             => int.TryParse(Get(ScopeSystem, HPEngineSection, MsaaKey), out int v) && v is 1 or 2 or 4 or 8 ? v
+-                : 8;
++                : OperatingSystem.IsIOS() ? 2 : 8;
+ 
+         // NOT ORIGINAL (D-44): the interface scale, an integer (pixels stay crisp). Standard = max(1, H/480) (a canvas of
+         // about 480 rows, 640x480 proportions); the Options item "Interface Size" (the Object Detail frame,
+diff --git a/HP1.Core/Runtime/World/UEEdition.cs b/HP1.Core/Runtime/World/UEEdition.cs
+index bd171e3..9fe16fb 100644
+--- a/HP1.Core/Runtime/World/UEEdition.cs
++++ b/HP1.Core/Runtime/World/UEEdition.cs
+@@ -339,6 +339,17 @@ namespace HP1.UEScript
+             lock (IdentifyRuns) IdentifyRuns[key] = IdentifyRuns.GetValueOrDefault(key) + 1;
+             string sys = UEInstallPath.Dir(Path.Combine(installRoot, "System"));
+             string engine = Sha1Of(sys, "Engine.dll"), render = Sha1Of(sys, "Render.dll"), hpbase = Sha1Of(sys, "HPBase.u");
++            // The iOS bundle stores the edition identifier separately from the PC binaries.
++            if (engine is null && sys is not null && File.Exists(Path.Combine(sys, "HP3Engine.sha1")))
++            {
++                string bundled = File.ReadAllText(Path.Combine(sys, "HP3Engine.sha1")).Trim();
++                if (IsHP3(bundled) && File.Exists(Path.Combine(sys, "kwGame.u"))) engine = bundled;
++            }
++            if (engine is null && hpbase is null && sys is not null && File.Exists(Path.Combine(sys, "HP2Engine.sha1")))
++            {
++                string bundled = File.ReadAllText(Path.Combine(sys, "HP2Engine.sha1")).Trim();
++                if (Array.IndexOf(HP2Engines, bundled) >= 0 && File.Exists(Path.Combine(sys, "hgame.u"))) engine = bundled;
++            }
+             // HP2 has no HPBase.u; hgame.u is hashed only where it can make the root HP2 (HP1 roots hash what they did before).
+             if (IsHP3(engine))   // before IsHP2: an HP3 root also has System/HGame.u and no HPBase.u
+             {
+diff --git a/HP1.Core/Runtime/World/UEGameEngine.cs b/HP1.Core/Runtime/World/UEGameEngine.cs
+index adee2f5..9b3ecf1 100644
+--- a/HP1.Core/Runtime/World/UEGameEngine.cs
++++ b/HP1.Core/Runtime/World/UEGameEngine.cs
+@@ -330,6 +330,7 @@ namespace HP1.UEScript
+ 
+         public void Tick(int count, float deltaSeconds)
+         {
++            Interp.Hero.Select(this);
+             _n.TickWorld(Interp, count, deltaSeconds, streamJournal: false, firstTick: _tick);
+             _tick += count;
+             _journal.Clear();   // the comparison journal is not needed for play, and it grows every tick
+diff --git a/HP1.Core/Runtime/World/UEGameEngineNatives.cs b/HP1.Core/Runtime/World/UEGameEngineNatives.cs
+index e6b7fcc..e7c84c4 100644
+--- a/HP1.Core/Runtime/World/UEGameEngineNatives.cs
++++ b/HP1.Core/Runtime/World/UEGameEngineNatives.cs
+@@ -77,7 +77,7 @@ namespace HP1.UEScript
+         internal int? SaveSlot;
+         // The directory the GameSaveInfo/SaveGameExists natives read: HP1 GSys->SavePath (+0x34), HP2 GSys+0x40
+         // (UELevelRuntime.SaveSlotDir).
+-        string GameSaveDir => UEGameProfile.Current.Game == UEEdition.Game.HP2 ? UELevelRuntime.SaveSlotDir(SaveDir, SaveSlot) : SaveDir;
++        internal string GameSaveDir => UEGameProfile.Current.Game == UEEdition.Game.HP2 ? UELevelRuntime.SaveSlotDir(SaveDir, SaveSlot) : SaveDir;
+ 
+         // The enabled HPEngine mods (UEGameEngine.Boot; the game root is then ModOverlay's working copy): recorded in saves
+         // and compared on load (UELevelRuntime.SaveScriptMismatch).
+@@ -411,8 +411,8 @@ namespace HP1.UEScript
+             // user ini, whose template in the install is DefUser.ini
+             // ([DefaultPlayer] Class=Harrypotter.harry). Without it the second
+             // step, Engine.Playerpawn, would give the wrong SpawnClass.
+-            string userIni = Path.Combine(UELevelRuntime.SystemDirOfDefaultIni(defaultIni), "DefUser.ini");
+-            _userIni = File.Exists(userIni) ? new IniFile(userIni) : null;
++            string userIni = UELevelRuntime.UserIniPath(UELevelRuntime.SystemDirOfDefaultIni(defaultIni));
++            _userIni = userIni is null ? null : new IniFile(userIni);
+             _skeletalMeshes = skeletalMeshes;
+             // system dir (fonts live in the .u packages there); the shipped
+             // viewport resolution feeds the canvas dims (retail Default.ini
+@@ -477,6 +477,10 @@ namespace HP1.UEScript
+             Runtime.EmulateLoadStutter = AsPlayer;
+             // The mesh catalog is Core: it also resolves
+             // sequences and root tracks by the exact Mesh+AnimSequence pair.
++            // Boot already indexed these packages for the collision hook.
++            // Share that catalog with animation instead of retaining two copies.
++            if (_skeletalMeshes?.SystemDirectory == _systemDir)
++                Runtime.MeshCatalog ??= _skeletalMeshes;
+             Runtime.LoadMeshCatalogFromInstall(_systemDir);
+             // bAnimMove is written by Core (actor gameplay flag); root-motion state is Core's
+             // and headless has no track representation of its own.
+diff --git a/HP1.Core/Runtime/World/UEHp3ActorView.cs b/HP1.Core/Runtime/World/UEHp3ActorView.cs
+index 1348737..b0a8d08 100644
+--- a/HP1.Core/Runtime/World/UEHp3ActorView.cs
++++ b/HP1.Core/Runtime/World/UEHp3ActorView.cs
+@@ -76,6 +76,7 @@ namespace HP1.UEScript
+         // Keyed by the class's identity: UELib's UObject.GetHashCode is its PackageIndex, which classes of different packages
+         // share, so a default-hashed key collided into long chains (the HP3 tick's top cost, perf probe 2026-12-11). No lock:
+         // only the Core thread runs the HP3 bodies (hpengine CoreThread; no HP3 body is called from another thread).
++        internal static void EndSession() => _words.Clear();
+         static readonly Dictionary<(UClass, int), (int Key, uint Mask)[]> _words = new(ClassOffset.Instance);
+         sealed class ClassOffset : IEqualityComparer<(UClass C, int O)>
+         {
+diff --git a/HP1.Core/Runtime/World/UEHp3AnimNatives.cs b/HP1.Core/Runtime/World/UEHp3AnimNatives.cs
+index 75c7513..2f354fd 100644
+--- a/HP1.Core/Runtime/World/UEHp3AnimNatives.cs
++++ b/HP1.Core/Runtime/World/UEHp3AnimNatives.cs
+@@ -65,6 +65,7 @@ namespace HP1.UEScript
+         static readonly ConditionalWeakTable<UEObject, IUE2MeshInstance> MeshInstance = new();
+ 
+         // UMesh +0x58: the mesh's shared instance (a pending-kill actor's), made on first use; keyed by the mesh object.
++        internal static void ClearInstances() { MeshInstance.Clear(); SharedInstance.Clear(); }
+         static readonly ConditionalWeakTable<object, IUE2MeshInstance> SharedInstance = new();
+         // The actor's instance as it stands (none made): the journal's "#M" lines (runtime_poc HeadlessHp3Level.AnimState).
+         public static UE2SkeletalMeshInstance ExistingSkeletalInstance(UEObject a) => MeshInstance.TryGetValue(a, out var i) ? i as UE2SkeletalMeshInstance : null;
+diff --git a/HP1.Core/Runtime/World/UEHp3Assets.cs b/HP1.Core/Runtime/World/UEHp3Assets.cs
+index a272bb2..9268668 100644
+--- a/HP1.Core/Runtime/World/UEHp3Assets.cs
++++ b/HP1.Core/Runtime/World/UEHp3Assets.cs
+@@ -324,6 +324,7 @@ namespace HP1.UEScript
+                 }
+                 if (!"SkeletalMesh".Equals(cls, StringComparison.OrdinalIgnoreCase)) return null;
+                 var mesh = (UE2SkeletalMesh)Read(rd, exp, "SkeletalMesh");
++                mesh.Outfit = ClassicHarry.TryLoad(rd.PackageName, rd.Exports[exp - 1].Name, mesh);
+                 if (mesh.Object224 != 0) throw new InvalidDataException($"{rd.ObjectFullPath(exp)}: USkeletalMesh +0x224 set (none in shipped HP3)");
+                 UE2MeshAnimation anim = null;
+                 if (mesh.Object220 != 0)
+@@ -382,6 +383,7 @@ namespace HP1.UEScript
+         // properties over its class's defaults (an object it references stays a reference by path). The package file is
+         // appFindPackageFile's (UEInstallPath.PackageFile: Default.ini [Core.System] Paths in order). A package or object
+         // that is not found stops.
++        internal static void EndSession() { PackageObjects.Clear(); LinkerMade.Clear(); }
+         static readonly Dictionary<string, UEObject> PackageObjects = new(StringComparer.OrdinalIgnoreCase);
+         // The full path an object of the shared package cache was loaded by (null: not loaded through it).
+         public static string LoadedPath(UEObject o)
+@@ -394,6 +396,26 @@ namespace HP1.UEScript
+         // ULinkerLoad::CreateExport FUN_101312e0 (`and ecx, 0x67f01a5; or ecx, 0x1000200` [HP3 Core 0x10131449], the flags of its
+         // StaticConstructObject; RF_Public 4 survives the mask, RF_Transient 0x4000 does not). False: not made by these loaders.
+         static readonly Dictionary<UEObject, (string Path, uint Flags, bool Subobject)> LinkerMade = new(UERefComparer<UEObject>.Instance);
++
++        // Package exports survive travel. Their runtime emitter owners and
++        // movie instances belong to the departing level, including its VM.
++        internal static void ReleaseLevelReferences(UEInterpreter departing)
++        {
++            lock (LinkerMade)
++            {
++                foreach (UEObject asset in LinkerMade.Keys)
++                {
++                    Clear("Owner");
++                    Clear("OuterEmitter");
++                    Clear("Movie");
++                    void Clear(string key)
++                    {
++                        if (asset.GetProp(key) is UEObject value && value.Interp == departing)
++                            asset.Props[key] = null;
++                    }
++                }
++            }
++        }
+         static uint CreateExportFlags(PackageExport e) => (e.Flags & 0x67f01a5u) | 0x1000200u;
+         public static bool MadeByLinker(UEObject o, out string path, out uint flags, out bool subobject)
+         {
+diff --git a/HP1.Core/Runtime/World/UEHp3Audio.cs b/HP1.Core/Runtime/World/UEHp3Audio.cs
+index b64b5f4..8f45188 100644
+--- a/HP1.Core/Runtime/World/UEHp3Audio.cs
++++ b/HP1.Core/Runtime/World/UEHp3Audio.cs
+@@ -47,11 +47,19 @@ namespace HP1.UEScript
+         public static UEHp3Audio Carry(UEHp3Audio old, UEHp3Level lvl)
+         {
+             var a = new UEHp3Audio(old.Device, lvl, old._viewport) { _drainedClock = old._drainedClock };
+-            foreach (var kv in old._sounds) a._sounds[kv.Key] = kv.Value;
++            // Dialogue data survives travel, but the actor lookup and last
++            // speaker's mesh belong to the departing map. Non-music sources
++            // have already stopped in SetViewport3(false).
++            foreach (var kv in old._sounds)
++            {
++                kv.Value.Hp3Lip?.BindLevel(a.Speaker);
++                a._sounds[kv.Key] = kv.Value;
++            }
+             foreach (var kv in old._where) a._where[kv.Key] = kv.Value;
+             return a;
+         }
+ 
++        (UEObject, UEInterpreter) Speaker(int id) => (Obj(id), _lvl.Interp);
+         UEObject Pc => _viewport.GetProp("Actor") as UEObject;   // Viewport->Actor (+0x34)
+         public void Known(UEObject a) { if (a is not null) _actors[a.ObjectId] = a; }
+         UEObject Obj(int id)
+@@ -145,7 +153,7 @@ namespace HP1.UEScript
+             s.Flags = 0;
+             s.RegisterFails = type is not ("BIK" or "WAV");
+             s.HandleFlags = loops ? 2u : 0u;
+-            if (lip is { } g) s.Hp3Lip = new UEHp3LipGen(path, g.F1c, g.Fps, g.First, g.Last, g.Weights, id => (Obj(id), _lvl.Interp));
++            if (lip is { } g) s.Hp3Lip = new UEHp3LipGen(path, g.F1c, g.Fps, g.First, g.Last, g.Weights, Speaker);
+             if (!s.RegisterFails) s.Length = package is null ? UEHp3Sound.GetDuration(path) : UEHp3Sound.GetDuration(path, package, export);
+             return _sounds[path] = s;
+         }
+diff --git a/HP1.Core/Runtime/World/UEHp3Boot.cs b/HP1.Core/Runtime/World/UEHp3Boot.cs
+index e9e4bef..1c3a482 100644
+--- a/HP1.Core/Runtime/World/UEHp3Boot.cs
++++ b/HP1.Core/Runtime/World/UEHp3Boot.cs
+@@ -73,6 +73,60 @@ namespace HP1.UEScript
+         }
+         public readonly UEHp3Assets.StaticMeshes StaticMeshes;
+ 
++        // All of these delegates are bound to the last viewport, level or linker.
++        internal static void EndSession()
++        {
++            iniLines.Clear(); iniFrame = 0;
++            UEHp3ActorNatives.SystemIni = null;
++            UEHp3ActorNatives.ViewportFullscreen = null;
++            UEHp3ActorNatives.WindowModeExec = null;
++            UEHp3ActorNatives.SetResExec = UEHp3ActorNatives.TempSetResExec = null;
++            UEHp3ActorNatives.ShotExec = UEHp3ActorNatives.RenDevFlush = null;
++            UEObjectConfig.Hp3StaticLoadObject = null;
++            UE2Gui.LoadFont = null;
++            UE2Gui.Warn = null;
++            UE2Gui.MaterialObject = null;
++            UE2EmitterViews.Load = null;
++            UE2EmitterViews.MeshOf = null;
++            UE2EmitterViews.ResetSubobjects();
++            UEHp3AnimNatives.SkeletalMeshOf = null;
++            UEHp3AnimNatives.VertMeshOf = null;
++            UEHp3AnimNatives.MeshAnimationOf = null;
++            UEHp3AnimNatives.NotifyObjectOf = null;
++            UEHp3AnimNatives.NotifySound = null;
++            UEHp3AnimNatives.LevelSeam = null;
++            UEHp3Projectors.Current = null;
++            UEHp3Projectors.Model = null;
++            UEHp3Projectors.StaticMeshOf = null;
++            UEHp3Projectors.SurfaceMaterialObject = null;
++            UEHp3Projectors.TerrainDevice = null;
++            UEHp3Projectors.ZoneTerrains = null;
++            UE2ActorSprite.EndSession();
++            UE2BspLightPass.ResetStatics();
++            UE2BspLightPass.ClassDefaults = null;
++            UE2BspLightPass.DefaultMaterial = null;
++            UEHp3StaticMeshPrimitive.DefaultMaterial = null;
++            UE2ProjectorBatch.ClearLevelMaterials();
++            UE2MaterialBinder.ClearTerrainLayers();
++            UE2ShadowBitmap.ResetStatics();
++            UE2MeshEmitterRender.ResetStatics();
++            UE2TerrainDecorations.ResetStatics();
++            UE2Canvas.ResetStatics(null);
++            UE2RenderRevision.EndSession();
++            UE2SolidColorProxy.White.Node.BindMemo = null;
++            UEHp3ActorNatives.DesktopBits = null;
++            UEHp3ActorNatives.DesktopSize = null;
++            UEHp3ActorNatives.DisplayModes = null;
++            UEHp3LineCheck.ClearScratch();
++            UEHp3Physics.ClearVisitedPath();
++            UEHp3AnimNatives.ClearInstances();
++            UEHp3ModelPrimitive.ClearScratch();
++            UEHp3ViewCut.EndSession();
++            UEHp3Assets.EndSession();
++            UEHp3View.EndSession();
++            UEHp3Settings.EndSession();
++        }
++
+         public static UEClassRegistry LoadSystem(string root)
+         {
+             UEGameProfile.Current = UEGameProfile.Of(UEEdition.Of(root).Game);
+@@ -602,6 +656,7 @@ namespace HP1.UEScript
+         public string GcLine; public int LoadsAfterGc;
+         IUE2GuiScript guiTick;
+         UEHp3FrameHost frames;
++        internal void DetachRenderer() => frames?.Detach();
+         public UEHp3Audio Audio;   // Engine->Audio (UGameEngine::Init's InitAudio), null for Entry / Channels 0
+         // the GUI's script entry; its PlayInterfaceSound plays on Engine->Audio (none: nothing)
+         // Clock: appSeconds, the clock the viewport's frame reads (UEHp3FrameHost.ViewportClock: the platform's, or the check's)
+@@ -862,6 +917,21 @@ namespace HP1.UEScript
+         // NOT ORIGINAL (author 2026-12-14 «Включай гамму и в окне»): the ramp is shown in a window too, so the sliders work in
+         // every window mode; the ramp itself is the original's.
+         public ushort[] PresentedGammaRamp => UEHp3Settings.DeviceGammaRamp();
++        // Mobile display changes must not overwrite the player's PC video settings.
++        public void MobileViewport(int width, int height)
++        {
++            Viewport.Props[UE2GuiViewport.SizeX] = width;
++            Viewport.Props[UE2GuiViewport.SizeY] = height;
++        }
++
++        public void MobileMenuCursor(float x, float y)
++        {
++            if (UE2Gui.ActiveController(Master) is not UEObject controller) return;
++            var r = UE2GuiRegion.Of(Master, SizeX, SizeY, UE2Gui.InterfaceScale(SizeY));
++            WindowMouseMove((int)(x * SizeX), (int)(y * SizeY));
++            Level.Input.GuiCursorTo(controller, (x * SizeX - r.OffsetX) / r.Scale, y * SizeY / r.Scale, CauseInputEvent);
++        }
++
+         public int SizeX => UEValue.ToInt(Viewport.GetProp(UE2GuiViewport.SizeX));
+         public int SizeY => UEValue.ToInt(Viewport.GetProp(UE2GuiViewport.SizeY));
+ 
+@@ -1318,16 +1388,31 @@ namespace HP1.UEScript
+         // holds no finished frame with a sequence number below `before`, so Core may reuse the buffers those frames carried.
+         public void FramesReleased(long before) => HP1.UEScript.Render.UE2FrameRecycle.Released(before);
+ 
++        bool collectAfterTravel;
++
+         // One UGameEngine::Tick; its viewport frame finished (at the viewport's size), or null when the tick returned before drawing.
+         public UE2FinishedFrame Tick(float dt)
+         {
++            // On iOS the GC can otherwise defer reclaiming several entire
++            // levels. Wait until the travel stack has unwound, while the
++            // loading screen is still up and before building the first frame.
++            if (collectAfterTravel)
++            {
++                collectAfterTravel = false;
++                GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true, compacting: false);
++            }
+             UEHp3Map before = Map;
++            before.Interp.Hero.Select(before);
+             int width = before.SizeX, height = before.SizeY;
+             UE2FinishedFrame frame = null;
+             Map.EngineTick(dt, null, () => frame = FrameAtViewportSize(Map, $"tick {Ticks}"));
+             Ticks++;
+             if (!ReferenceEquals(before, Map))
+             {
++                // The previous level has drawn its last loading screen. Its
++                // static antiportal subscription would retain the entire map.
++                before.DetachRenderer();
++                collectAfterTravel = OperatingSystem.IsIOS();
+                 if (!ReferenceEquals(before.Viewport, Map.Viewport)) { Map.Viewport.Props[UE2GuiViewport.SizeX] = width; Map.Viewport.Props[UE2GuiViewport.SizeY] = height; }
+                 Map.PrepareFrames(Map.SizeX, Map.SizeY);
+                 Bind(Map);
+diff --git a/HP1.Core/Runtime/World/UEHp3Level.cs b/HP1.Core/Runtime/World/UEHp3Level.cs
+index 40b2313..171ca84 100644
+--- a/HP1.Core/Runtime/World/UEHp3Level.cs
++++ b/HP1.Core/Runtime/World/UEHp3Level.cs
+@@ -671,8 +671,11 @@ namespace HP1.UEScript
+         // ("LevelLoadingData", stem, -1) [0x1041944a] into the system ini (no module reads the section; the port does not write the
+         // install's ini) and the log lines; PaintProgress (vtbl+0xd8), GWarn's slow task and GCache.Flush draw or cache only.
+         // Original: Engine.dll ?SaveGame@UGameEngine@@UAEXH@Z [HP3 thunk 0x10308549, body 0x104191e0]
++        // Mobile session modifiers must never become a new saved default.
++        internal Action BeforeCheckpoint;
+         public void SaveGame(int slot)
+         {
++            BeforeCheckpoint?.Invoke();
+             string dir = SaveDir ?? throw new InvalidOperationException("HP3 SaveGame: no port save directory was given (UEHp3Level.SaveDir)");
+             System.IO.Directory.CreateDirectory(dir);
+             Info.Props["LevelAction"] = (byte)2;
+diff --git a/HP1.Core/Runtime/World/UEHp3LineCheck.cs b/HP1.Core/Runtime/World/UEHp3LineCheck.cs
+index a45baa0..ee91d06 100644
+--- a/HP1.Core/Runtime/World/UEHp3LineCheck.cs
++++ b/HP1.Core/Runtime/World/UEHp3LineCheck.cs
+@@ -119,6 +119,7 @@ namespace HP1.UEScript
+ 
+         // Allocation only: MultiLineCheck's hit list and a result a missed check filled (never returned), reused per thread.
+         [ThreadStatic] static List<UEOctreeCheckResult> t_hits;
++        internal static void ClearScratch() { t_spare = null; t_hits = null; }
+         [ThreadStatic] static UEOctreeCheckResult t_spare;
+         static readonly int ResultFields = typeof(UEOctreeCheckResult).GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic).Length;
+         // a new result's values (the spare taken, or a new one)
+diff --git a/HP1.Core/Runtime/World/UEHp3LipSync.cs b/HP1.Core/Runtime/World/UEHp3LipSync.cs
+index 348da38..94283bc 100644
+--- a/HP1.Core/Runtime/World/UEHp3LipSync.cs
++++ b/HP1.Core/Runtime/World/UEHp3LipSync.cs
+@@ -28,10 +28,16 @@ namespace HP1.UEScript
+         public readonly int F1c, Fps, First, Last;   // +0x1c..+0x28 (Serialize [HP3 0x103eb750]: four ints)
+         public readonly float[] Weights;             // +0x2c (TArray<float>: compact count, floats [HP3 0x103eac40])
+         readonly string _what;
+-        readonly Func<int, (UEObject Actor, UEInterpreter Interp)> _actor;   // a device actor id (UObject index) -> the object
++        Func<int, (UEObject Actor, UEInterpreter Interp)> _actor;   // a device actor id (UObject index) -> the object
+         UE2SkeletalMeshInstance _inst;     // +8
+         double _start, _last;              // +0xc, +0x14
+ 
++        internal void BindLevel(Func<int, (UEObject, UEInterpreter)> actor)
++        {
++            _actor = actor;
++            _inst = null;
++        }
++
+         public UEHp3LipGen(string what, int f1c, int fps, int first, int last, float[] weights, Func<int, (UEObject, UEInterpreter)> actor)
+         {
+             _what = what; F1c = f1c; Fps = fps; First = first; Last = last; Weights = weights; _actor = actor;
+diff --git a/HP1.Core/Runtime/World/UEHp3ModelCollision.cs b/HP1.Core/Runtime/World/UEHp3ModelCollision.cs
+index bc01627..eb36f00 100644
+--- a/HP1.Core/Runtime/World/UEHp3ModelCollision.cs
++++ b/HP1.Core/Runtime/World/UEHp3ModelCollision.cs
+@@ -241,6 +241,7 @@ namespace HP1.UEScript
+         // [not exported: FUN_1053f150, HP3 0x1053f150, thunk 0x1030301c; called by the line context's constructor
+         // 0x1053ff30 and the point one's 0x1053f530] plus the line's or the point's own members.
+         // One context per thread and kind, reset by Begin to a new one's values (the checks do not nest).
++        internal static void ClearScratch() { t_line = t_point = null; }
+         [ThreadStatic] static LeafCheck t_line, t_point;
+         sealed class LeafCheck
+         {
+diff --git a/HP1.Core/Runtime/World/UEHp3PathFind.cs b/HP1.Core/Runtime/World/UEHp3PathFind.cs
+index 54ff1c7..10a6cba 100644
+--- a/HP1.Core/Runtime/World/UEHp3PathFind.cs
++++ b/HP1.Core/Runtime/World/UEHp3PathFind.cs
+@@ -591,6 +591,7 @@ namespace HP1.UEScript
+ 
+         // the static Visited[4] SetPath keeps between calls (DAT_107e539c [HP3])
+         static readonly UEOctreeActor[] SetPathVisited = new UEOctreeActor[4];
++        internal static void ClearVisitedPath() => Array.Clear(SetPathVisited);
+ 
+         // Original: Engine.dll ?SetPath@AController@@QAEPAVAActor@@H@Z [HP3 0x103fc810]
+         static UEOctreeActor SetPath(IUEHp3PhysHost h, UEHp3ControllerActor c, bool bInitialPath)
+diff --git a/HP1.Core/Runtime/World/UEHp3Settings.cs b/HP1.Core/Runtime/World/UEHp3Settings.cs
+index 8655fe4..2117938 100644
+--- a/HP1.Core/Runtime/World/UEHp3Settings.cs
++++ b/HP1.Core/Runtime/World/UEHp3Settings.cs
+@@ -22,6 +22,7 @@ namespace HP1.UEScript
+         // UClient::PostEditChange only the live client, and each SaveConfig writes every config property of the object it is
+         // called on. So a key holds the file's value in both copies until a SaveConfig changes the file: then the copy that
+         // was not written keeps the old value (recorded here first). Keyed by (section, key), the section the class's.
++        internal static void EndSession() { live.Clear(); defaults.Clear(); Ini = null; gammaRamp = null; }
+         static readonly Dictionary<(string, string), string> live = new(new KeyCmp()), defaults = new(new KeyCmp());
+         sealed class KeyCmp : IEqualityComparer<(string, string)>
+         {
+diff --git a/HP1.Core/Runtime/World/UEHp3Sound.cs b/HP1.Core/Runtime/World/UEHp3Sound.cs
+index 567af30..73a8063 100644
+--- a/HP1.Core/Runtime/World/UEHp3Sound.cs
++++ b/HP1.Core/Runtime/World/UEHp3Sound.cs
+@@ -202,6 +202,7 @@ namespace HP1.UEScript
+         // Steam Deck per new sound, inside the tick (Deck log 2026-12-21, HarryController.ClientHearSound). ReadAll reads only
+         // Names, Exports and Version of the header and the export's bytes through its own stream, so threads share it. The
+         // key carries the file's size and write time (a rewritten file is parsed again). A failed open is not kept.
++        internal static void Clear() => _headers.Clear();
+         static readonly ConcurrentDictionary<string, Lazy<UELib.UnrealPackage>> _headers = new(StringComparer.Ordinal);
+         static UELib.UnrealPackage Header(string package)
+         {
+diff --git a/HP1.Core/Runtime/World/UEHp3Travel.cs b/HP1.Core/Runtime/World/UEHp3Travel.cs
+index 8eff1f1..ea8151d 100644
+--- a/HP1.Core/Runtime/World/UEHp3Travel.cs
++++ b/HP1.Core/Runtime/World/UEHp3Travel.cs
+@@ -203,7 +203,12 @@ namespace HP1.UEScript
+                 old.Level.DestroyActor(pc, false);
+             }
+ 
++            UEHp3Assets.ReleaseLevelReferences(old.Interp);
++            UEHp3Physics.ClearVisitedPath();
++            Render.UE2ProjectorBatch.ClearLevelMaterials();
++            Render.UE2MaterialBinder.ClearTerrainLayers();
+             UEHp3Map m = g.Boot.Load(path, map, false, old.Natives.GameRandomStateForTest, carry: old, saveLoad: save is not null);
++            Render.UE2EmitterViews.Travel(old.Natives.Ticker.EmitterWorld, m.Natives.Ticker.EmitterWorld);
+             m.Natives.OnFirstUnported = old.Natives.OnFirstUnported;
+             m.Level.Log = old.Level.Log;
+             m.Unported = old.Unported;
+diff --git a/HP1.Core/Runtime/World/UEInput.Gamepad.cs b/HP1.Core/Runtime/World/UEInput.Gamepad.cs
+index 805a6cf..cede80f 100644
+--- a/HP1.Core/Runtime/World/UEInput.Gamepad.cs
++++ b/HP1.Core/Runtime/World/UEInput.Gamepad.cs
+@@ -163,8 +163,8 @@ namespace HP1.UEScript
+             ("Joy12", "AltFire"),
+             ("Joy13", "MoveForward | Button bBroomPitchUp"),
+             ("Joy14", "MoveBackward | Button bBroomPitchDown"),
+-            ("Joy15", "RotLeft | StrafeLeft | Button bBroomYawLeft"),
+-            ("Joy16", "RotRight | StrafeRight | Button bBroomYawRight"),
++            ("Joy15", OperatingSystem.IsIOS() ? StrafeLeft : "RotLeft | " + StrafeLeft),
++            ("Joy16", OperatingSystem.IsIOS() ? StrafeRight : "RotRight | " + StrafeRight),
+         };
+         // HP2 (author decision 2026-11-16: HP1's improvements apply to HP2; NOT ORIGINAL). The same rule over HP2's shipped
+         // DefUser.ini where a key keeps its function: Jump (Ctrl: "Jump | Button bBroomAction"), AltFire = cast (Alt), the
+@@ -311,9 +311,25 @@ namespace HP1.UEScript
+         // Key dispatch (UInput::Process, the Hold pass): the user's binding, else — with a gamepad connected and the
+         // defaults not yet saved into the config — the pad default.
+         bool _padDefaults, _padSaved, _padConnected;
++        public bool MobileControls { get; set; } = OperatingSystem.IsIOS();
++        bool MobileHp1 => MobileControls && UEGameProfile.Current.Game == UEEdition.Game.HP1;
++        const string StrafeLeft = "StrafeLeft | Button bBroomYawLeft";
++        const string StrafeRight = "StrafeRight | Button bBroomYawRight";
+         internal bool TryGetDispatchBinding(string key, out string command)
+         {
+             if (_bindings.TryGetValue(key, out command)) return true;
++            // The UIKit stick uses HP2's spare keys. Keep arrow bindings,
++            // explicit custom bindings and the player's saved INI intact.
++            if (MobileControls && UEGameProfile.Current.Game == UEEdition.Game.HP2)
++            {
++                if (key == "F13") { command = StrafeLeft + " | Button bSpellLessonLeft"; return true; }
++                if (key == "F14") { command = StrafeRight + " | Button bSpellLessonRight"; return true; }
++            }
++            if (MobileHp1)
++            {
++                if (key == "F13") { command = StrafeLeft; return true; }
++                if (key == "F14") { command = StrafeRight; return true; }
++            }
+             if (_padDefaults && !_padSaved && _gamepad is not null && _padConnected)
+                 foreach (var (k, c) in GamepadDefaultBindings)
+                     if (string.Equals(k, key, StringComparison.OrdinalIgnoreCase)) { command = c; return true; }
+diff --git a/HP1.Core/Runtime/World/UEInput.Hp3Gamepad.cs b/HP1.Core/Runtime/World/UEInput.Hp3Gamepad.cs
+index cda1752..95392c9 100644
+--- a/HP1.Core/Runtime/World/UEInput.Hp3Gamepad.cs
++++ b/HP1.Core/Runtime/World/UEInput.Hp3Gamepad.cs
+@@ -320,7 +320,7 @@ namespace HP1.UEScript
+         // The menu cursor to a GUI point, as a mouse moves it: the device's axis events (NativeKeyEvent: MouseX += Delta *
+         // MenuMouseSens, MouseY -= Delta * MenuMouseSens, then LookUnderCursor there) and the OS cursor (Hp3PadCursor), which
+         // the next frames read.
+-        void GuiCursorTo(UEObject ctl, float x, float y, Func<int, InputAction, float, bool> cause)
++        internal void GuiCursorTo(UEObject ctl, float x, float y, Func<int, InputAction, float, bool> cause)
+         {
+             float sens = UEValue.AsFloat(ctl.GetProp("MenuMouseSens"));
+             if (sens == 0f) return;
+diff --git a/HP1.Core/Runtime/World/UEInput.cs b/HP1.Core/Runtime/World/UEInput.cs
+index 72e4d82..9355a20 100644
+--- a/HP1.Core/Runtime/World/UEInput.cs
++++ b/HP1.Core/Runtime/World/UEInput.cs
+@@ -379,11 +379,27 @@ namespace HP1.UEScript
+             _padConnected = _gamepad is not null && _padRead;   // improvement D-75: pad defaults end after the releases
+         }
+ 
++        internal float MobileWalkStrafe { get; private set; }
+         // UViewport::ReadInput (Engine.dll.c:108203, body 0x10385d20): dt != -1 -> UpdateInput(0), then UInput::ReadInput.
+         public void ViewportReadInput(UEInterpreter interp, UEObject console, UEObject pawn, float delta)
+         {
+             if (delta != -1f) { _pollDelta = delta; UpdateInput(interp, console, pawn, false); }   // _pollDelta: D-75 menu nav repeat, right stick rate
+             ReadInput(interp, pawn, delta);
++            MobileWalkStrafe = 0;
++            if (MobileHp1 && pawn != null && delta > 0)
++            {
++                // HP1 discards aStrafe during ordinary grounded walking. Keep
++                // only the stick contribution for the walking movement hook.
++                bool Held(string key, string binding) => _down.Contains(key)
++                    && TryGetDispatchBinding(key, out string c) && c == binding;
++                if (Held("F13", StrafeLeft) || Held("F14", StrafeRight) ||
++                    Held("Joy15", StrafeLeft) || Held("Joy16", StrafeRight))
++                    MobileWalkStrafe = UEInterpreter.AsFloat(pawn.GetProp("aStrafe"));
++                // UIKit has already sampled and capped this frame's displacement.
++                // Discard PC mouse history before PlayerInput, including on release.
++                pawn.Props["SmoothMouseX"] = pawn.Props["SmoothMouseY"] = 0f;
++                pawn.Props["BorrowedMouseX"] = pawn.Props["BorrowedMouseY"] = 0f;
++            }
+         }
+ 
+         // UInput::ResetInput in full: the table and CPF_Input properties zeroed (ResetAll), then Viewport->UpdateInput(1)
+@@ -423,6 +439,7 @@ namespace HP1.UEScript
+         // The answer per (class, name): a function of the class chain (CanonicalSuper through the catalogue) and the
+         // declarations, which change only with the catalogue (UEClassRegistry.Generation). The bindings run their
+         // commands every tick (UEInput.Exec), and each walked the chain's fields.
++        internal static void ClearSessionBindings() { _inputPropOf.Clear(); _notifyReads.Clear(); }
+         static readonly Dictionary<(UClass, string), UProperty> _inputPropOf = new(InputPropKeyComparer.Instance);
+         static int _inputPropGen = -1;
+         sealed class InputPropKeyComparer : IEqualityComparer<(UClass, string)>
+diff --git a/HP1.Core/Runtime/World/UELevelRuntime.Bootstrap.cs b/HP1.Core/Runtime/World/UELevelRuntime.Bootstrap.cs
+index a76db9f..28f105d 100644
+--- a/HP1.Core/Runtime/World/UELevelRuntime.Bootstrap.cs
++++ b/HP1.Core/Runtime/World/UELevelRuntime.Bootstrap.cs
+@@ -135,12 +135,16 @@ namespace HP1.UEScript
+                 ? System.IO.Path.GetDirectoryName(dir) : dir;
+         }
+ 
++        // HP3 ships defuser.ini in lowercase. Resolve it before creating the
++        // shared config, otherwise a case-sensitive install gets no bindings.
++        internal static string UserIniPath(string systemDir)
++            => UEInstallPath.File(System.IO.Path.Combine(systemDir, "DefUser.ini"));
++
+         public static (UEIniFile System, UEIniFile User) InstallInis(string systemDir)
+         {
+             string defaultIni = DefaultIniPath(systemDir);
+-            string userIni = System.IO.Path.Combine(systemDir, "DefUser.ini");
+-            return (new UEIniFile(defaultIni),
+-                    System.IO.File.Exists(userIni) ? new UEIniFile(userIni) : null);
++            string userIni = UserIniPath(systemDir);
++            return (new UEIniFile(defaultIni), userIni is null ? null : new UEIniFile(userIni));
+         }
+ 
+         // ── RENDER DEVICE VALUE FOR THE bHighDetail GATE ────────────────────
+@@ -268,10 +272,9 @@ namespace HP1.UEScript
+         // point; a second one just for UEConfig is one a frontend could forget to call.
+         public void LoadInputBindingsFromInstall(string systemDir)
+         {
+-            string userIni = System.IO.Path.Combine(systemDir, "DefUser.ini");
+-            if (!System.IO.File.Exists(userIni))
++            if (UserIniPath(systemDir) is null)
+                 throw new System.IO.FileNotFoundException(
+-                    "DefUser.ini missing: input bindings have no source", userIni);
++                    "DefUser.ini missing: input bindings have no source", System.IO.Path.Combine(systemDir, "DefUser.ini"));
+             // PROCESS config (GConfig), not one per world load: in shipped appInit
+             // creates it once and every level uses it.
+             Config = AppInit(systemDir);
+@@ -327,6 +330,41 @@ namespace HP1.UEScript
+             return g;
+         }
+ 
++        // The mobile library hosts successive game installs in one process.
++        // Only call after the tick worker, audio and renderer have stopped.
++        public static void EndSession()
++        {
++            UEConsoleCommand.SaveGameHandler = UEConsoleCommand.LoadGameHandler = null;
++            UEConsoleCommand.OpenHandler = null;
++            UEConsoleCommand.SavePActorsHandler = null;
++            UEConsoleCommand.ExitHandler = UEConsoleCommand.FlushHandler = null;
++            if (UEGameProfile.Current.Game == UEEdition.Game.HP3) UEHp3Boot.EndSession();
++            UEObject.DefaultInterp = null;
++            UEPortScriptOverrides.ClearBindings();
++            UEObjectConfig.ResetReloadedForTest();
++            HeadlessBspModel.ClearPackages();
++            Render.ShippedLayout.ClearLayouts();
++            UEConfig.Global = null;
++            UEClassRegistry.Shared = null;
++            UEPackageCache.Clear();
++            UEHp3Sound.Clear();
++            UEClassRegistry.ClearSpriteKeys();
++            UENameTable.Reset();
++            UEInterpreter.EndSession();
++            UEPropLayout.EndSession();
++            UEPropKeys.ClearDeclarations();
++            UEObject.ClearSessionCaches();
++            UESoundCatalog.Shared.Clear();
++            t_multiLineScratch = t_actorLineScratch = null;
++            t_moveHitPool = null;
++            LastLineCheckPreSort = null;
++            UEGameProfile.Current = UEGameProfile.HP1;
++            UEActorGraphLoader.ClearPackages();
++            UERuntimeTextures.EndSession();
++            UEInput.ClearSessionBindings();
++            _inputFloatProps.Clear();
++        }
++
+         // Fixture seam (InternalsVisibleTo): a "process restart" is a NEW GConfig. A fixture
+         // modelling a restart removes the current one, builds its own and RESTORES the previous
+         // one afterwards: the process config is state shared by the whole run.
+diff --git a/HP1.Core/Runtime/World/UELevelRuntime.CollisionHash.cs b/HP1.Core/Runtime/World/UELevelRuntime.CollisionHash.cs
+index 56b5a95..54007e2 100644
+--- a/HP1.Core/Runtime/World/UELevelRuntime.CollisionHash.cs
++++ b/HP1.Core/Runtime/World/UELevelRuntime.CollisionHash.cs
+@@ -25,7 +25,7 @@ namespace HP1.UEScript
+             // shipped game ships in and both frontends already assume.
+             string maps = Path.GetDirectoryName(_brushMapPath);
+             string system = Path.Combine(Path.GetDirectoryName(maps) ?? "", "System");
+-            _meshBounds = new UEMeshBounds(system);
++            _meshBounds = new UEMeshBounds(system, MeshCatalog);
+         }
+ 
+         // Bone index + subtree span for a skeletal mesh actor. Resolved from the
+diff --git a/HP1.Core/Runtime/World/UELevelRuntime.SaveGame.cs b/HP1.Core/Runtime/World/UELevelRuntime.SaveGame.cs
+index c768908..d8c8c85 100644
+--- a/HP1.Core/Runtime/World/UELevelRuntime.SaveGame.cs
++++ b/HP1.Core/Runtime/World/UELevelRuntime.SaveGame.cs
+@@ -114,8 +114,11 @@ namespace HP1.UEScript
+ 
+         // ── SAVE ───────────────────────────────────────────────────────────
+         // mods: the enabled HPEngine mods (UEGameEngine.Boot), written into the script record; null = none.
++        // Mobile session modifiers must never become a new saved default.
++        internal Action BeforeCheckpoint;
+         public byte[] SaveGame(UEInterpreter interp, IReadOnlyList<string> mods = null)
+         {
++            BeforeCheckpoint?.Invoke();
+             // No full collection during the save (perf, 2026-11-29): the save's large buffers (MemoryStream growth, ToArray,
+             // ~5 MB on HP2 Entryhall_hub) can trigger a gen2 on the ~800 MB heap; on that tick the HP2 save took 340-535 ms
+             // instead of ~110 (audit/product_budget.sh, budget 250). LowLatency defers gen2 to after the save; gen0/1 still
+diff --git a/HP1.Core/Runtime/World/UEMeshBounds.cs b/HP1.Core/Runtime/World/UEMeshBounds.cs
+index 4a7f71e..08c16c5 100644
+--- a/HP1.Core/Runtime/World/UEMeshBounds.cs
++++ b/HP1.Core/Runtime/World/UEMeshBounds.cs
+@@ -23,10 +23,23 @@ namespace HP1.UEScript
+         // Deterministic package order: the shipped resources are spread over
+         // several .u files and an ambiguous leaf name is resolved by path, so the
+         // scan order must not depend on the filesystem's enumeration order.
+-        public UEMeshBounds(string systemDir)
++        public UEMeshBounds(string systemDir) : this(systemDir, null) { }
++
++        internal UEMeshBounds(string systemDir, Hp1SkeletalMeshCatalog catalog)
+         {
+             if (string.IsNullOrEmpty(systemDir) || !Directory.Exists(systemDir))
+                 throw new DirectoryNotFoundException("mesh bounds: no System dir " + systemDir);
++            // VertexExportsGrouped includes Mesh, LodMesh and SkeletalMesh in
++            // package order. Keep the existing collision lookup semantics, but
++            // reuse their readers across map changes instead of reading every
++            // System package again while the outgoing world is still alive.
++            if (catalog != null && catalog.SystemDirectory == Path.TrimEndingDirectorySeparator(Path.GetFullPath(systemDir)))
++            {
++                foreach (var group in catalog.VertexExportsGrouped())
++                    foreach (var hit in group.Value)
++                        Index(hit.Package, hit.Export);
++                return;
++            }
+             foreach (string path in UEInstallPath.PackageFiles(Path.GetDirectoryName(Path.GetFullPath(systemDir.TrimEnd('/', '\\'))), "System"))
+             {
+                 var package = new UEPackageReader(path);
+@@ -37,14 +50,18 @@ namespace HP1.UEScript
+                         && !cls.Equals("LodMesh", StringComparison.OrdinalIgnoreCase)
+                         && !cls.Equals("SkeletalMesh", StringComparison.OrdinalIgnoreCase))
+                         continue;
+-                    if (!_byName.TryGetValue(export.Name, out var matches))
+-                        _byName[export.Name] = matches =
+-                            new List<(UEPackageReader, PackageExport)>();
+-                    matches.Add((package, export));
++                    Index(package, export);
+                 }
+             }
+         }
+ 
++        void Index(UEPackageReader package, PackageExport export)
++        {
++            if (!_byName.TryGetValue(export.Name, out var matches))
++                _byName[export.Name] = matches = new List<(UEPackageReader, PackageExport)>();
++            matches.Add((package, export));
++        }
++
+         // Ambiguous leaf names (the same mesh name ships from two packages)
+         // resolve by the reference's FULL ObjectPath — its package segment picks
+         // the export. A pathless ambiguous query stays loud rather than guessing
+diff --git a/HP1.Core/Runtime/World/UEMeshCatalog.cs b/HP1.Core/Runtime/World/UEMeshCatalog.cs
+index 896d9d9..dfdd5a4 100644
+--- a/HP1.Core/Runtime/World/UEMeshCatalog.cs
++++ b/HP1.Core/Runtime/World/UEMeshCatalog.cs
+@@ -79,8 +79,11 @@ namespace HP1.UEScript
+             return Get(meshRef).FindSequence(sequenceName);
+         }
+ 
++        internal readonly string SystemDirectory;
++
+         public Hp1SkeletalMeshCatalog(string systemDir)
+         {
++            SystemDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(systemDir));
+             // Render/gameplay resources are spread across HPModels, HProps, DProps,
+             // level packages, etc. Discover the shipped package set itself instead of
+             // maintaining a name allowlist; stable path sort keeps diagnostics fixed.
+diff --git a/HP1.Core/Runtime/World/UEPackageCache.cs b/HP1.Core/Runtime/World/UEPackageCache.cs
+index adabb94..11de8a8 100644
+--- a/HP1.Core/Runtime/World/UEPackageCache.cs
++++ b/HP1.Core/Runtime/World/UEPackageCache.cs
+@@ -27,6 +27,7 @@ namespace HP1.UEScript
+ {
+     public static class UEPackageCache
+     {
++        internal static void Clear() => _entries.Clear();
+         static readonly ConcurrentDictionary<string, Lazy<UnrealPackage>> _entries = new(StringComparer.Ordinal);
+ 
+         public static UnrealPackage Plain(string path) => Get(path, "P", null);
+diff --git a/HP1.Core/Runtime/World/UESoundCatalog.cs b/HP1.Core/Runtime/World/UESoundCatalog.cs
+index 6a0f054..99a8593 100644
+--- a/HP1.Core/Runtime/World/UESoundCatalog.cs
++++ b/HP1.Core/Runtime/World/UESoundCatalog.cs
+@@ -43,6 +43,13 @@ namespace HP1.UEScript
+         private readonly Dictionary<string, UESoundRef> _sounds = new Dictionary<string, UESoundRef>(StringComparer.OrdinalIgnoreCase);
+         private string _root;
+ 
++        internal void Clear()
++        {
++            _root = null;
++            _leafPaths = null;
++            _packageFiles.Clear(); _packages.Clear(); _sounds.Clear(); _info.Clear();
++        }
++
+         public string Root => _root;
+         internal IReadOnlyDictionary<string, string> PackageFilesForTest => _packageFiles;
+ 
+diff --git a/HP1.Core/Runtime/World/UETextureImport.cs b/HP1.Core/Runtime/World/UETextureImport.cs
+index b09aadb..af52e43 100644
+--- a/HP1.Core/Runtime/World/UETextureImport.cs
++++ b/HP1.Core/Runtime/World/UETextureImport.cs
+@@ -65,6 +65,7 @@ namespace HP1.UEScript
+         static readonly Dictionary<string, UEObject> _objects = new(StringComparer.OrdinalIgnoreCase);
+         static int _version;
+ 
++        internal static void EndSession() { _byPath.Clear(); _objects.Clear(); }
+         public static bool TryGet(string path, out UERuntimeTexture tex)
+         {
+             lock (_byPath) return _byPath.TryGetValue(path ?? "", out tex);
+diff --git a/docs/differences.md b/docs/differences.md
+index c136613..cd42b8f 100644
+--- a/docs/differences.md
++++ b/docs/differences.md
+@@ -5,7 +5,11 @@ not original behaviour. They apply to both games (Harry Potter and the Philosoph
+ HP2) unless a bullet says otherwise; a bullet marked *HP1 only* fixes something HP2's own code already does right or does
+ not have.
+ 
++**Wizardry on iPhone, not original**
++- On tall portrait phones, gameplay uses the upper half below the top safe inset. The touch controller occupies the lower half. Landscape restores the overlay, and the Duo inner display retains its separate hinge layout.
++
+ **Harry Potter 3 (Prisoner of Azkaban), all not original**
++- The Mac collection offers an optional HP2 school uniform model for Harry. It follows the HP3 skeleton and leaves the original gameplay mesh, animations and saves in place.
+ - Display: Hor+ wide view; menus, loading screens and movies 4:3 with bars; HUD at one scale on wide screens; live
+   Alt+Enter and window resizing; the mouse captured in a window; Brightness / Contrast / Gamma also windowed; Interface
+   Size; anisotropic filtering; 44.1 kHz mixer; menu tiles clamped inside their texture; HUD shadow text one screen pixel off.
+diff --git a/hpengine/Audio/AudioOutput.cs b/hpengine/Audio/AudioOutput.cs
+index b5032d1..42cb03a 100644
+--- a/hpengine/Audio/AudioOutput.cs
++++ b/hpengine/Audio/AudioOutput.cs
+@@ -93,6 +93,9 @@ namespace HPEngine.Audio
+                 self.Fault = e;
+                 Array.Clear(self._buf, 0, frames * 2);
+             }
++#if IOS
++            if (Program.AudioMuted) Array.Clear(self._buf, 0, frames * 2);
++#endif
+             fixed (float* p = self._buf) SDL_PutAudioStreamData(stream, (IntPtr)p, frames * 8);
+             self.FramesMixed += frames;
+             self.Callbacks++;
+diff --git a/hpengine/CoreThread.cs b/hpengine/CoreThread.cs
+index b790cd8..1ea00e7 100644
+--- a/hpengine/CoreThread.cs
++++ b/hpengine/CoreThread.cs
+@@ -130,7 +130,14 @@ namespace HPEngine
+         // Window thread, job done: a Core exception surfaces here as in the single-thread loop.
+         public void ThrowIfFailed() { var e = _error; _error = null; e?.Throw(); }
+ 
+-        public void Dispose() { _stop = true; _go.Release(); }
++        public void Dispose()
++        {
++            if (OperatingSystem.IsIOS())
++                while (Busy) { MainThread.Service(); MainThread.Wake.WaitOne(1); }
++            _stop = true;
++            _go.Release();
++            if (OperatingSystem.IsIOS()) _thread.Join();
++        }
+     }
+ 
+     // The window device seen from the Core thread. Size and mode (SizeX, SizeY, Fullscreen) are the window thread's reading
+diff --git a/hpengine/HPEngineProgram.cs b/hpengine/HPEngineProgram.cs
+index 1e98092..f3198a0 100644
+--- a/hpengine/HPEngineProgram.cs
++++ b/hpengine/HPEngineProgram.cs
+@@ -17,6 +17,11 @@ namespace HPEngine
+ #if IOS
+             return RunIos(args);
+ #else
++            if (args.Length == 4 && args[0] == "--collection-source")
++            {
++                try { return HP1.Core.SourceGames.Perform(int.Parse(args[1]), args[2], args[3]); }
++                catch (Exception e) { Console.Error.Write(e.Message); return 64; }
++            }
+             return Run(args);
+ #endif
+         }
+@@ -155,6 +160,13 @@ namespace HPEngine
+                 if (dialog) FatalBox(e.Message);
+                 return HPEngine.Packaging.InstallRoot.ExitCode;
+             }
++            string spriteTable = Path.Combine(AppContext.BaseDirectory, "..", hp2CmdLine != null ? "HP2.spritekeys" : "HP1.spritekeys");
++            if (File.Exists(spriteTable)) HP1.Core.UEClassRegistry.LoadBundledSpriteKeys(spriteTable);
++            if (hp3Data != null && Environment.GetEnvironmentVariable("POTTER_HP3_CLASSIC") is { Length: > 0 } outfit)
++            {
++                try { HP1.Core.PrepareOutfit.Ensure(Path.Combine(Path.GetDirectoryName(root), "game2"), root, outfit); }
++                catch (Exception e) { Console.Error.WriteLine($"Classic model unavailable: {e.Message}"); }
++            }
+             // HP2's command line as Game.exe passes it to the engine (UEGameEngine.ParseHp2CommandLine).
+             var hp2Cmd = hp2CmdLine is null ? default : UEGameEngine.ParseHp2CommandLine(hp2CmdLine);
+             map ??= hp2Cmd.Map;
+@@ -208,7 +220,7 @@ namespace HPEngine
+                 // ponytail: window thread only (Core tick failures are rethrown there, CoreThread.ThrowIfFailed); macOS
+                 // shows a dialog on the main thread, and a crash on another thread cannot know that thread is free.
+                 int windowThread = Environment.CurrentManagedThreadId;
+-                if (dialog) AppDomain.CurrentDomain.UnhandledException += (_, e) =>
++                if (dialog && !OperatingSystem.IsIOS()) AppDomain.CurrentDomain.UnhandledException += (_, e) =>
+                 {
+                     if (Environment.CurrentManagedThreadId != windowThread) return;
+                     string what = e.ExceptionObject is Exception x ? $"{x.GetType().Name}: {x.Message}" : e.ExceptionObject?.ToString();
+@@ -490,7 +502,7 @@ namespace HPEngine
+             // 2026-11-18). A physical keyboard still types; on the Deck Steam+X opens the keyboard when it is wanted.
+             SDL_SetHint("SDL_ENABLE_SCREEN_KEYBOARD", "0");
+             if (!SDL_Init(SDL_InitFlags.SDL_INIT_VIDEO)) return NoGpu("video: " + SDL_GetError(), dialog);
+-            var r = new Renderer { Anisotropy = host.Runtime.Config?.Anisotropy ?? 16, Msaa = host.Runtime.Config?.Msaa ?? 8 };
++            using var r = new Renderer { Anisotropy = host.Runtime.Config?.Anisotropy ?? 16, Msaa = host.Runtime.Config?.Msaa ?? 8 };
+             if (!r.Create(shot is null, w, h, OffscreenWindow)) return NoGpu("GPU: " + SDL_GetError(), dialog);
+             if (shot is null)
+             {
+@@ -504,6 +516,16 @@ namespace HPEngine
+                 SdlViewportDevice.OpenStartup(vp, host.Runtime.Config, Environment.CommandLine, sizeFromArgs || OffscreenWindow ? (w, h) : null);
+                 if (!OffscreenWindow) SDL_ShowWindow(r.Window);   // created hidden (SdlRenderer.Create); a fullscreen startup shows it inside Resize
+                 vp.AwaitStartupMode();
++#if IOS
++                if (AttachSurface != null)
++                {
++                    nint window = SDL_GetPointerProperty(SDL_GetWindowProperties(r.Window), "SDL.window.uikit.window", IntPtr.Zero);
++                    NativeControls = AttachSurface(window) != 0;
++                    if (NativeControls) Tools = new CollectionTools(host);
++                    HPEngine.Input.TouchControls.NativeOverlay = NativeControls;
++                    Console.WriteLine($"[iOS] Collection controller attached: {NativeControls}");
++                }
++#endif
+                 // The Launcher reads this line as "the game window is on screen" (launcher/Desktop GameModeWindow.GameWindowShown).
+                 Console.WriteLine($"[Viewport] {vp.SizeX}x{vp.SizeY}{(vp.Fullscreen ? " fullscreen" : " window")}");
+                 // Warm-up ticks step Core at the window's real pixel size, not the 1280x720 default: the shipped viewport
+@@ -869,8 +891,12 @@ namespace HPEngine
+             Console.SetError(TextWriter.Synchronized(new QueuedWriter(new Tee(Console.Error, file))));
+             // The runtime prints an unhandled exception to fd 2 directly, past Console.Error: without this the journal of a
+             // crashed run just stops (seen in the Lev_Tut3 mirror room).
++#if IOS
++            sessionLog = file;
++#else
+             AppDomain.CurrentDomain.UnhandledException += (_, e) => { Console.Error.WriteLine($"[Crash] unhandled exception: {e.ExceptionObject}"); QueuedWriter.Drain(); };
+             AppDomain.CurrentDomain.ProcessExit += (_, _) => QueuedWriter.Drain();
++#endif
+             Console.WriteLine($"[Log] journal: {((FileStream)file.BaseStream).Name}");
+         }
+ 
+@@ -996,11 +1022,13 @@ namespace HPEngine
+         // frame draws between ticks comes from here or from the tick's WorldFrame — never from live Core.
+         static float TickBrightness;
+         static int TickConsoleOffsetX, TickConsoleRegionWidth;
++        static (int W, int H) TickScreen;
+         static readonly Dictionary<string, float> TickLifeSpans = new(StringComparer.OrdinalIgnoreCase);
+         static void TakeTick(Renderer r, WorldFrame f, float alpha)
+         {
+             ApplyTextureDetail(r);
+             TickBrightness = Host.Runtime.Config.Brightness;
++            TickScreen = Host.Runtime.FrameProducer?.ScreenPixels ?? default;
+             TickConsoleOffsetX = Host.Runtime.FrameProducer?.ConsoleRegionOffsetX ?? 0;
+             TickConsoleRegionWidth = Host.Runtime.FrameProducer?.ConsoleRegionWidth ?? 0;
+             Fog.Fill(Host.Runtime.FogMaps);   // Core's fog maps of the tick, per frame of the tree
+@@ -1052,8 +1080,13 @@ namespace HPEngine
+                 ? (levelMesh.MirrorPlaneOfSurf.TryGetValue(src.Surf, out int lp) ? lp : -1)
+                 : movers.MirrorPlaneOf(src.MoverId, src.MoverPoly) is int mp and >= 0 ? levelMesh.MirrorPlanes.Count + mp : -1);
+             // 2D frame: coronas, flash (ScreenEffects.FlashQuad), HUD/menu/sides (Hud.Build), ScreenEffects.Overlay.
+-            var (pw, ph) = r.PixelSize();
+-            var quads = Hud.Build(f, pw, ph, TickConsoleOffsetX, TickConsoleRegionWidth);
++            // Keep the canvas in the pixel space in which Core built it, including
++            // interpolated frames while the Duo changes its Metal drawable.
++            var (pw, ph) = TickScreen.W > 0 && TickScreen.H > 0 ? TickScreen : r.PixelSize();
++            IReadOnlyList<HPEngine.Hud.HudQuad> quads = Hud.Build(f, pw, ph, TickConsoleOffsetX, TickConsoleRegionWidth);
++#if IOS
++            if (HideHud && f.PlayerControl && !f.PointerTracing) quads = Array.Empty<HPEngine.Hud.HudQuad>();
++#endif
+             // Coronas are screen quads after the world and before the HUD, Translucent without depth (DrawIcon, PolyFlags 0x104).
+             Cur.Coronas.Build(f, pw, ph, alpha < 1f ? f.Camera : null);   // between ticks: tiles at the frame's lerped master camera
+             _coronaQuads.Clear();
+@@ -1069,8 +1102,21 @@ namespace HPEngine
+                 _loggedControl = f.PlayerControl;
+                 Console.WriteLine($"[Control] {(f.PlayerControl ? "player controls Harry" : "no direct control")}{(f.PointerTracing ? " (spell lesson)" : "")}");
+             }
++#if IOS
++            if (NativeControls)
++            {
++                if (f.PlayerControl) PlaceHealthBar(pw, ph);
++                HPEngine.Input.TouchControls.UpdateFrame(pw, ph, f.PointerTracing, f.PlayerControl);
++                UpdateControls(f.PlayerControl && !f.PointerTracing ? 1 : 0, f.PointerTracing ? 1 : 0);
++            }
++            else
++#endif
+             HPEngine.Input.TouchControls.AppendOverlay(_hud2, pw, ph, f.PointerTracing, f.PlayerControl);   // NOT ORIGINAL: iOS touch controls (none elsewhere)
+-            r.SetHud(_hud2);
++            r.SetHud(_hud2, pw, ph);
++#if IOS
++            if (HideHud && f.PlayerControl && !f.PointerTracing) r.SetCanvasActors(null);
++            else
++#endif
+             r.SetCanvasActors(f.Hud, f.CanvasFovAngle, f.CanvasFrameSize.X * f.CanvasScale, f.CanvasFrameSize.Y * f.CanvasScale);
+             // Menu brightness (UClient.Brightness, FEOptionsPage.BrightnessChanged): D3DDrv gamma ramp over the whole frame.
+             r.GammaExponent = HPEngine.Hud.ScreenEffects.GammaExponent(TickBrightness);
+@@ -1532,18 +1578,19 @@ namespace HPEngine
+             // The loading screen is held at least MinLoadScreenSeconds (NOT ORIGINAL): a level loads in a fraction of a
+             // second and the screen merely flickered. The hold is after loading; the world does not tick meanwhile.
+             // The screen is built once, when presented from Core, and held without rebuilding.
++            int loadW = 0, loadH = 0;
+             double loadShownAt = -1; WorldFrame loadScreen = null; List<HPEngine.Hud.HudQuad> loadHud = null;
+             host.Runtime.PresentLoadMapScreenNow = screen => MainThread.Invoke(() =>
+             {
+                 if (loadShownAt < 0) loadShownAt = Wall.Elapsed.TotalSeconds;
+                 if (!ReferenceEquals(screen, loadScreen))
+                 {
+-                    var (sw2, sh2) = r.PixelSize();
++                    (loadW, loadH) = r.PixelSize();
+                     // Centred 4:3 with bars, like the menu and pause (Core LevelInfo43).
+-                    loadHud = new(Hud.Build(screen, sw2, sh2, host.Runtime.FrameProducer?.LevelInfoOffsetX ?? 0));
++                    loadHud = new(Hud.Build(screen, loadW, loadH, host.Runtime.FrameProducer?.LevelInfoOffsetX ?? 0));
+                     loadScreen = screen;
+                 }
+-                r.SetHud(loadHud);
++                r.SetHud(loadHud, loadW, loadH);
+                 r.HideWorld = true;
+                 r.RenderToWindow(presentCam);
+                 if (loadShot is not null)
+@@ -1611,6 +1658,9 @@ namespace HPEngine
+                     foreach (string text in Script.ClicksAt(k))
+                         Console.WriteLine($"[Script] tick {k} click '{text}' -> {host.MenuClickProbe(text)}");
+                 loadShot = Script?.LoadShotAt(k);
++#if IOS
++                if (Tools != null) dt = Tools.BeforeTick(host, dt);
++#endif
+                 PrepareStep(pxw, pxh, menuRegion);
+                 input.RunFrame(sink, dt);
+                 jobBefore = host.Runtime.LatestFrame; jobBeforeLevelTime = host.Runtime.PresentedLevelTime; jobDt = dt;
+@@ -1783,6 +1833,14 @@ namespace HPEngine
+                 WindowViewport?.Settle();   // a resize the window finishes after Resize returned (macOS fullscreen animation)
+                 if (coreIdle)
+                 {
++#if IOS
++                    if (PollTools(out bool leave))
++                    {
++                        if (leave) break;
++                        last = sw.Elapsed.TotalSeconds;
++                        continue;
++                    }
++#endif
+                     SDL_Event e;
+                     while (SDL_PollEvent(&e))
+                     {
+@@ -1816,6 +1874,14 @@ namespace HPEngine
+                         }
+                         input.Feed(e);
+                     }
++#if IOS
++                    if (NativeControls)
++                    {
++                        int dx, dy;
++                        ReadLook(&dx, &dy);
++                        if (dx != 0 || dy != 0) input.OnMouseMotion(dx, dy);
++                    }
++#endif
+                 }
+                 if (!activationAsked && !isolated && OperatingSystem.IsMacOS()) { activationAsked = true; activationAskedAt = sw.Elapsed.TotalSeconds; HPEngine.Input.SdlMouseCapture.MacActivate(r.Window); }
+                 // macOS: activation can go back to the launcher before the window ever had focus (focus log 2026-12-18, HP2:
+diff --git a/hpengine/Hp3/Hp3Game.cs b/hpengine/Hp3/Hp3Game.cs
+index d370063..796c436 100644
+--- a/hpengine/Hp3/Hp3Game.cs
++++ b/hpengine/Hp3/Hp3Game.cs
+@@ -118,6 +118,17 @@ namespace HPEngine.Hp3
+             // (Core: UEHp3Boot.ViewportSizeFor, NOT ORIGINAL). A hidden check run or a --size window gives none: the asked mode.
+             (int W, int H) deskPx = desk == null ? (0, 0) : ((int)MathF.Round(desk->w * desk->pixel_density), (int)MathF.Round(desk->h * desk->pixel_density));
+             UEHp3ActorNatives.DesktopSize = !hidden && debugSize is null && deskPx.W > 0 && deskPx.H > 0 ? () => deskPx : null;
++#if IOS
++            // Bound the cost of the intermediate Metal targets independently of screen density.
++            static (int W, int H) MobileSize(int x, int y)
++            {
++                double scale = Math.Min(1.0, 1440.0 / Math.Max(1, x));
++                return (Math.Max(2, (int)(x * scale) & ~1), Math.Max(2, (int)(y * scale) & ~1));
++            }
++            var mobileSize = MobileSize(Math.Max(deskPx.W, deskPx.H), Math.Min(deskPx.W, deskPx.H));
++            if (!hidden && deskPx.W > 0) UEHp3ActorNatives.DesktopSize = () => mobileSize;
++            bool mobile = false, playing = false;
++#endif
+             (bool Fullscreen, int SizeX, int SizeY) mode;
+             // the settings overlay goes to the data directory (the store appInit binds before the first ini read)
+             try { mode = UEHp3Boot.StartupViewport(root, null, new UEConfig.FileStore(dataDir)); }
+@@ -139,11 +150,14 @@ namespace HPEngine.Hp3
+             gaps.GameTime = () => game?.Map?.Level?.TimeSeconds ?? 0;
+             gaps.Interp = () => game?.Map?.Interp;
+             gaps.HookTrace();
+-            AppDomain.CurrentDomain.UnhandledException += (_, e) => gaps.Close("crash: " + (e.ExceptionObject is Exception x ? $"{x.GetType().Name}: {x.Message}" : e.ExceptionObject));
++            if (!OperatingSystem.IsIOS()) AppDomain.CurrentDomain.UnhandledException += (_, e) => gaps.Close("crash: " + (e.ExceptionObject is Exception x ? $"{x.GetType().Name}: {x.Message}" : e.ExceptionObject));
+             gaps.Event($"run start {map}");
+             try { OnCore(core, () => game = UEHp3Game.Start(root, map, Console.WriteLine, w, h, null, saves, (mode.SizeX, mode.SizeY))); }
+             catch (Exception e) { Console.Error.WriteLine($"[HP3] STOP booting {map}: {e.GetType().Name}: {e.Message}"); Console.Error.WriteLine(e.StackTrace); GapStop(gaps, e); return 1; }
+             Console.WriteLine($"[HP3] {map} booted in {sw.ElapsedMilliseconds} ms ({game.Map.Level.Actors.Count(a => a is not null)} actors)");
++#if IOS
++            Console.WriteLine($"[iOS] HP3 loaded {game.Map.Level.Input.BindingCount} input bindings");
++#endif
+ 
+             UE2FinishedFrame frame = null;
+             using var dev = UE2GpuDevice.Create(w, h, o => frame?.Images.GetValueOrDefault(o), false);
+@@ -173,7 +187,11 @@ namespace HPEngine.Hp3
+                 catch (Exception e) { Console.Error.WriteLine($"[HP3] STOP: {e.GetType().Name}: {e.Message}"); return 1; }
+                 window = SDL_CreateWindow(caption, w, h, SDL_WindowFlags.SDL_WINDOW_RESIZABLE | SDL_WindowFlags.SDL_WINDOW_HIGH_PIXEL_DENSITY | (fullscreen ? SDL_WindowFlags.SDL_WINDOW_FULLSCREEN : 0));
+                 if (window == null || !dev.ClaimWindow(window)) { Console.Error.WriteLine("[HP3] window: " + (window == null ? SDL_GetError() : UE2GpuDevice.Error)); return 2; }
++#if IOS
++                mobile = Program.AttachHp3Controls(SDL_GetPointerProperty(SDL_GetWindowProperties(window), "SDL.window.uikit.window", IntPtr.Zero));
++#else
+                 SDL_StartTextInput(window);
++#endif
+                 // The window icon: HP3 ships no .ico in System/; Help/hppoa.ico holds the same 48/32/16 images as hppoa.exe's
+                 // own icon resource (the one the original's window shows), byte for byte.
+                 Program.SetWindowIcon(window, UEInstallPath.File(Path.Combine(root, "Help", "hppoa.ico")) ?? Path.Combine(root, "Help", "hppoa.ico"));
+@@ -269,6 +287,10 @@ namespace HPEngine.Hp3
+                 audioOut = new HPEngine.Audio.AudioOutput(audio);
+                 if (!(nullOut ? audioOut.OpenPacedNull(out string err) : audioOut.Open(out err))) { Console.Error.WriteLine("[HP3] audio output: " + err); audioOut = null; }
+             }
++            using var soundSession = audioOut;
++#if IOS
++            if (mobile) Program.Tools = new CollectionTools(game);
++#endif
+             Console.WriteLine(device is null ? "[HP3] audio: no Engine->Audio" : audioOut != null ? $"[HP3] audio: ALAudio device -> {(nullOut ? "a silent real-time device" : "the default output")}" : "[HP3] audio: ALAudio device, mixed without output");
+             bool audioLog = Environment.GetEnvironmentVariable("HP3_FRAME_LOG") == "1";   // with the frame lines: one per drain
+             long audioT0 = Stopwatch.GetTimestamp();
+@@ -603,6 +625,14 @@ namespace HPEngine.Hp3
+             showDue = () => ShowSlots(wall.Elapsed.TotalSeconds);
+             while (!game.Map.Level.RequestingExit && (quitAfter <= 0 || wall.Elapsed.TotalSeconds < quitAfter) && (checks.Ticks <= 0 || ticks < checks.Ticks))
+             {
++#if IOS
++                if (mobile && Program.PollTools(out bool leave))
++                {
++                    if (leave) break;
++                    lastTime = wall.Elapsed.TotalSeconds;
++                    continue;
++                }
++#endif
+                 input.Pump();
+                 double now = wall.Elapsed.TotalSeconds;
+                 if (fixedStep && now < next && !unpaced)
+@@ -650,6 +680,22 @@ namespace HPEngine.Hp3
+                 }
+                 pendStart = now; pendDt = now - lastTime;
+                 lastTime = now;
++#if IOS
++                if (mobile)
++                {
++                    int px, py, dx, dy;
++                    // SDL can report the size of the entire UIWindow when UIKit
++                    // has restricted its Metal child to the upper panel.
++                    uint buttons = Program.Hp3Input(&px, &py, &dx, &dy);
++                    var size = MobileSize(px, py);
++                    if (px > 0 && py > 0 && size != mobileSize)
++                    {
++                        mobileSize = size;
++                        input.Queue(m => m.MobileViewport(size.W, size.H));
++                    }
++                    input.TouchControls(buttons, playing ? dx : 0, playing ? dy : 0);
++                }
++#endif
+                 // the injected keys of this tick: the device state and the window procedure's events, as a real key
+                 foreach (var k in checks.Keys) if (k.Tick == ticks) { input.Inject(k.Key, true); held.Add((ticks + k.Held, k.Key)); }
+                 foreach (var k in held.Where(x => x.Until == ticks).ToList()) { input.Inject(k.Key, false); held.Remove(k); }
+@@ -695,7 +741,16 @@ namespace HPEngine.Hp3
+                         if (logPad && padGraph) Console.WriteLine($"[HP3] tick {ticks} padgraph {game.Map.PadGraph()}");
+                         foreach (var ev in events) ev(game.Map);
+                         foreach (var q in midTick) MainThread.Invoke(() => { Console.WriteLine($"[HP3] sdl {q.Event} while Core ticks {q.Tick}"); PushSdl(q.Event); input.Pump(); });
++#if IOS
++                        if (mobile) ticked = game.Tick(Program.Tools.BeforeTick(game, dt));
++                        else
++#endif
+                         ticked = game.Tick(dt);
++#if IOS
++                        if (mobile) playing = UE2Gui.ActiveController(game.Map.Master) is null
++                            && (game.Map.Viewport.GetProp("Actor") as UEObject)?.GetProp("Pawn") is UEObject
++                            && !game.Map.Name.Equals("HP_preamble", StringComparison.OrdinalIgnoreCase);
++#endif
+                         vpFull = game.Map.Fullscreen; vpCapture = game.Map.MouseCaptured; vpLook = game.Map.WindowedMouseLook; vpGamma = game.Map.PresentedGammaRamp;
+                         if (audio is not null) tickAudio = game.Map.Audio.Drain();
+                         if (coreScale > 1) { long spinTo = Stopwatch.GetTimestamp() + (long)((Stopwatch.GetTimestamp() - jobStart) * (coreScale - 1)); while (Stopwatch.GetTimestamp() < spinTo) Thread.SpinWait(50); }
+@@ -771,6 +826,9 @@ namespace HPEngine.Hp3
+                         if (PoseFingerprint(heldPoses[i]) != heldPoseFp[i] && heldChanged++ < 20) Console.WriteLine($"[HP3] overlap check: a held pose changed by tick {ticks - 1}");
+                     heldChecked += heldPoses.Count;
+                 }
++#if IOS
++                if (mobile) Program.Hp3Controls(playing);
++#endif
+                 ApplyViewport(ticked, vpFull, vpCapture);
+                 if (input.Look(vpLook)) Console.WriteLine($"[HP3] tick {ticks - 1}: mouse look {(vpLook ? "on" : "off")}: {input.MouseState}");
+                 dev.GammaRamp = vpGamma;   // the device gamma ramp Core says the display shows
+@@ -819,7 +877,7 @@ namespace HPEngine.Hp3
+             foreach (var kv in game.Map.Natives.Unported.OrderByDescending(x => x.Value)) Console.WriteLine($"[HP3]   not ported native {kv.Key}: {kv.Value} calls");
+             foreach (var kv in unportedInput) Console.WriteLine($"[HP3]   input not ported ({kv.Value}x): {kv.Key}");
+             gaps.Close(game.Map.Level.RequestingExit ? "the engine's exit" : "the check's end");
+-            audioOut?.Dispose();
++            soundSession?.Dispose();
+             dev.Dispose();   // the device (and its claim on the window) before the window
+             if (window != null) SDL_DestroyWindow(window);
+             return 0;
+@@ -827,6 +885,11 @@ namespace HPEngine.Hp3
+ 
+         // The gap journal's reads after a tick (Core idle): the finished frame's not-ported list and refusal, and the new keys
+         // of the frame host's refused images and undrawn actors (accumulated per map: each key once, with its count then).
++        internal static void EndSession()
++        {
++            gapHost = null; gapSeen.Clear(); unportedInput.Clear();
++            gapImages = gapSkipped = 0;
++        }
+         static object gapHost;
+         static readonly HashSet<string> gapSeen = new(StringComparer.Ordinal);
+         static int gapImages, gapSkipped;
+@@ -1102,7 +1165,12 @@ namespace HPEngine.Hp3
+             public string MouseState => $"relative {(_window != null && SDL_GetWindowRelativeMouseMode(_window))} (captured {_captured}, look {_look}, focus {_focused})";
+             // The OS half: HP1/HP2's (SdlMouseCapture.Apply: SetForegroundWindow, the cursor hidden, confined and centred; the
+             // release frees and shows it); taken only with the focus (WM_KILLFOCUS releases, WM_SETFOCUS takes it again).
+-            void ApplyOs() { if (_window != null) HPEngine.Input.SdlMouseCapture.Apply(_window, Relative && _focused); }
++            void ApplyOs()
++            {
++                // UIKit owns focus. Raising the SDL window and grabbing a
++                // desktop cursor can interfere with the native overlay.
++                if (!OperatingSystem.IsIOS() && _window != null) HPEngine.Input.SdlMouseCapture.Apply(_window, Relative && _focused);
++            }
+             // the free OS cursor to the device's client point (the canvas stretched over the window)
+             void WarpOs()
+             {
+@@ -1165,6 +1233,37 @@ namespace HPEngine.Hp3
+             public void InjectButton(int ofs, bool down) { lock (_mouse) _mouse.Enqueue(new UEInput.DIMouseData { Ofs = ofs, Data = down ? 0x80 : 0 }); }
+ 
+             // The OS queue since the last call (a hidden run has no window: only what a check pushes arrives).
++#if IOS
++            ulong? menuFinger;
++            uint touchHeld, touchSeen;
++            bool seenLook;
++            // Order matches hp3Keys in Mobile/Controls.m. Feed the same
++            // WinDrv device used by physical keys without synthetic SDL events.
++            static readonly string[] TouchKeys = { "Escape", "Tab", "Enter", "Shift", "RightMouse", "LeftMouse", "W", "A", "S", "D" };
++            public void TouchControls(uint buttons, int dx, int dy)
++            {
++                uint changed = touchHeld ^ buttons;
++                touchHeld = buttons;
++                for (int i = 0; changed != 0 && i < TouchKeys.Length; i++)
++                {
++                    uint bit = 1u << i;
++                    if ((changed & bit) == 0) continue;
++                    changed &= ~bit;
++                    bool down = (buttons & bit) != 0;
++                    if (i is 4 or 5) InjectButton(i == 4 ? 0xd : 0xc, down);
++                    else Inject(TouchKeys[i], down);
++                    if (down && (touchSeen & bit) == 0)
++                    {
++                        touchSeen |= bit;
++                        Console.WriteLine($"[iOS] HP3 touch: {TouchKeys[i]}");
++                    }
++                }
++                if (dx == 0 && dy == 0) return;
++                InjectMouse(dx, dy);
++                if (!seenLook) Console.WriteLine("[iOS] HP3 touch: look");
++                seenLook = true;
++            }
++#endif
+             public void Pump()
+             {
+                 SDL_Event e;
+@@ -1197,6 +1296,28 @@ namespace HPEngine.Hp3
+                             foreach (char c in System.Runtime.InteropServices.Marshal.PtrToStringUTF8((IntPtr)e.text.text) ?? "")
+                                 if (c != '\r') { char cc = c; _events.Add(m => m.KeyType(cc)); }
+                             break;
++#if IOS
++                        case SDL_EventType.SDL_EVENT_FINGER_DOWN:
++                        case SDL_EventType.SDL_EVENT_FINGER_MOTION:
++                        case SDL_EventType.SDL_EVENT_FINGER_CANCELED:
++                        case SDL_EventType.SDL_EVENT_FINGER_UP:
++                            {
++                                var type = (SDL_EventType)e.type;
++                                ulong finger = (ulong)e.tfinger.fingerID;
++                                bool down = type == SDL_EventType.SDL_EVENT_FINGER_DOWN;
++                                if (down && menuFinger is null) menuFinger = finger;
++                                if (menuFinger != finger) break;
++                                float x = e.tfinger.x, y = e.tfinger.y;
++                                Queue(m => m.MobileMenuCursor(x, y));
++                                if (down) InjectButton(0xc, true);
++                                if (type is SDL_EventType.SDL_EVENT_FINGER_UP or SDL_EventType.SDL_EVENT_FINGER_CANCELED)
++                                {
++                                    menuFinger = null;
++                                    InjectButton(0xc, false);
++                                }
++                                break;
++                            }
++#endif
+                         case SDL_EventType.SDL_EVENT_MOUSE_MOTION:
+                             if (!_focused) break;
+                             if (_window != null)
+@@ -1248,6 +1369,9 @@ namespace HPEngine.Hp3
+                                 // WM_SETFOCUS / WM_KILLFOCUS: Input->ResetInput; the DirectInput mouse is unacquired without focus
+                                 bool f = (SDL_EventType)e.type == SDL_EventType.SDL_EVENT_WINDOW_FOCUS_GAINED;
+                                 _focused = f;
++#if IOS
++                                if (!f) { menuFinger = null; touchHeld = 0; }
++#endif
+                                 if (!f) { lock (_mouse) _mouse.Clear(); _remX = _remY = 0; _keys.Clear(); _down.Clear(); _events.Add(m => _read.Clear()); }
+                                 // WM_ACTIVATE first (OnGameMinimize / OnGameMaximize: the game's pause and PAUSESOUNDS), then the focus
+                                 _events.Add(m => m.Activate(f));
+diff --git a/hpengine/Hp3/UE2GpuDevice.cs b/hpengine/Hp3/UE2GpuDevice.cs
+index d4a886b..4c3d3c5 100644
+--- a/hpengine/Hp3/UE2GpuDevice.cs
++++ b/hpengine/Hp3/UE2GpuDevice.cs
+@@ -1268,6 +1268,9 @@ namespace HPEngine.Hp3
+                     SDL_SetGPUScissor(pass, &r);
+                     scissored = p.SW > 0;
+                 }
++#if IOS
++                if (!p.Canvas || !Program.HideHud)
++#endif
+                 SDL_DrawGPUPrimitives(pass, (uint)p.Count, 1, first, 0);
+                 first += (uint)p.Count;
+                 if (p.Canvas) plCanvas++; else plWorld++;
+@@ -1356,7 +1359,14 @@ namespace HPEngine.Hp3
+             SDL_WaitForGPUIdle(_dev);
+             foreach (nint f in _inFlight) if (f != 0) SDL_ReleaseGPUFence(_dev, (SDL_GPUFence*)f);
+             _inFlight.Clear();
+-            if (_window != null) { SDL_ReleaseWindowFromGPUDevice(_dev, _window); _window = null; }
++            if (_window != null)
++            {
++#if IOS
++                Program.DetachHp3Controls(SDL_GetPointerProperty(SDL_GetWindowProperties(_window), "SDL.window.uikit.window", IntPtr.Zero));
++#endif
++                SDL_ReleaseWindowFromGPUDevice(_dev, _window);
++                _window = null;
++            }
+             foreach (nint t in _texCache.Values) if (t != (nint)_standIn) SDL_ReleaseGPUTexture(_dev, (SDL_GPUTexture*)t);
+             foreach (var (_, t) in _bled.Values) if (t != 0) SDL_ReleaseGPUTexture(_dev, (SDL_GPUTexture*)t);
+             foreach (var (c, d) in _targets.Values) { SDL_ReleaseGPUTexture(_dev, (SDL_GPUTexture*)c); SDL_ReleaseGPUTexture(_dev, (SDL_GPUTexture*)d); }
+diff --git a/hpengine/Input/SdlKeyMap.cs b/hpengine/Input/SdlKeyMap.cs
+index a6cc010..3055bdd 100644
+--- a/hpengine/Input/SdlKeyMap.cs
++++ b/hpengine/Input/SdlKeyMap.cs
+@@ -78,6 +78,10 @@ namespace HPEngine.Input
+             K(SDL_Scancode.SDL_SCANCODE_KP_8, "NumPad8"); K(SDL_Scancode.SDL_SCANCODE_KP_9, "NumPad9");
+             // F1..F12 (contiguous in SDL, 58..69).
+             for (int i = 1; i <= 12; i++) K(SDL_Scancode.SDL_SCANCODE_F1 + (i - 1), "F" + i);
++#if IOS
++            K(SDL_Scancode.SDL_SCANCODE_F13, "F13");
++            K(SDL_Scancode.SDL_SCANCODE_F14, "F14");
++#endif
+             K(SDL_Scancode.SDL_SCANCODE_SPACE, "Space"); K(SDL_Scancode.SDL_SCANCODE_TAB, "Tab");
+             K(SDL_Scancode.SDL_SCANCODE_BACKSPACE, "Backspace");
+             K(SDL_Scancode.SDL_SCANCODE_RETURN, "Enter"); K(SDL_Scancode.SDL_SCANCODE_KP_ENTER, "Enter");
+diff --git a/hpengine/Input/TouchControls.cs b/hpengine/Input/TouchControls.cs
+index ec9ce01..52466df 100644
+--- a/hpengine/Input/TouchControls.cs
++++ b/hpengine/Input/TouchControls.cs
+@@ -61,6 +61,13 @@ namespace HPEngine.Input
+         static readonly Dictionary<ulong, Finger> _fingers = new();
+         static int _w = 1, _h = 1;
+         static bool _physicalPad;
++        public static bool NativeOverlay;
++        internal static void EndSession()
++        {
++            MouseMotion = null; MenuPointer = null;
++            _fingers.Clear();
++            _physicalPad = _control = _tracing = NativeOverlay = false;
++        }
+ 
+         // Layout in pixels from the screen size; the unit is the screen height.
+         static float Unit => _h;
+@@ -96,7 +103,7 @@ namespace HPEngine.Input
+             switch (type)
+             {
+                 case SDL_EventType.SDL_EVENT_FINGER_DOWN:
+-                    Role role = Inside(MenuButton, x, y) ? Role.Menu
++                    Role role = !NativeOverlay && Inside(MenuButton, x, y) ? Role.Menu
+                         : _tracing ? Role.Draw
+                         : !_control ? Role.Pointer
+                         : Inside(JumpButton, x, y) ? Role.Jump
+@@ -176,7 +183,7 @@ namespace HPEngine.Input
+                 HudBlend.AlphaBlend, false, CircleTexture, HudQuadSource.Fill, -1, smooth: true));
+ 
+         // Drawn over the frame's 2D layer; hidden while a physical pad is in use and the screen is not being touched.
+-        public static void AppendOverlay(List<HudQuad> quads, int w, int h, bool tracing, bool control)
++        public static void UpdateFrame(int w, int h, bool tracing, bool control)
+         {
+             Resize(w, h);
+             _tracing = tracing; _control = control;
+@@ -184,6 +191,11 @@ namespace HPEngine.Input
+             if (!control)
+                 foreach (var g in _fingers.Values)
+                     if (g.Role is Role.Move or Role.Look or Role.Jump or Role.Cast) g.Role = Role.None;
++        }
++
++        public static void AppendOverlay(List<HudQuad> quads, int w, int h, bool tracing, bool control)
++        {
++            UpdateFrame(w, h, tracing, control);
+             if (!Enabled || (_physicalPad && _fingers.Count == 0)) return;
+             if (tracing || !control)
+             {
+diff --git a/hpengine/SdlHudPass.cs b/hpengine/SdlHudPass.cs
+index 1abc5ad..828a7eb 100644
+--- a/hpengine/SdlHudPass.cs
++++ b/hpengine/SdlHudPass.cs
+@@ -74,6 +74,8 @@ namespace HPEngine
+                 DrawLog.HudPipe((int)hb, D3DName(F(src)), D3DName(F(dst)));   // no depth state: the HUD pass has no depth target
+                 if (_hudPipe[(int)hb] == null) Console.Error.WriteLine($"hud pipeline {hb}: {SDL_GetError()}");
+             }
++            if (vs != null) SDL_ReleaseGPUShader(_dev, vs);
++            if (fs != null) SDL_ReleaseGPUShader(_dev, fs);
+             var si = new SDL_GPUSamplerCreateInfo
+             {
+                 min_filter = SDL_GPUFilter.SDL_GPU_FILTER_NEAREST, mag_filter = SDL_GPUFilter.SDL_GPU_FILTER_NEAREST,
+@@ -258,8 +260,11 @@ namespace HPEngine
+         }
+ 
+         // Frame quads (list order) -> vertices and runs of one state.
+-        public void SetHud(IReadOnlyList<HudQuad> quads)
++        int _hudWidth, _hudHeight;
++        public void SetHud(IReadOnlyList<HudQuad> quads, int width = 0, int height = 0)
+         {
++            _hudWidth = width;
++            _hudHeight = height;
+             _hudRuns.Clear(); _hudVertCount = 0;
+             if (!EnsureHud()) return;
+             int n = quads.Count;
+@@ -355,7 +360,11 @@ namespace HPEngine
+         {
+             if (_hudRuns.Count == 0) return;
+             var color = new SDL_GPUColorTargetInfo { texture = target, load_op = SDL_GPULoadOp.SDL_GPU_LOADOP_LOAD, store_op = SDL_GPUStoreOp.SDL_GPU_STOREOP_STORE };
+-            var vu = stackalloc float[4]; vu[0] = w; vu[1] = h;
++            // The swapchain can differ from SDL's window in laptop pose. Normalize
++            // vertices by their source bounds so both edges map to the target.
++            var vu = stackalloc float[4];
++            vu[0] = _hudWidth > 0 ? _hudWidth : w;
++            vu[1] = _hudHeight > 0 ? _hudHeight : h;
+             var vb = new SDL_GPUBufferBinding { buffer = _hvb };
+             SDL_GPURenderPass* pass = null;
+             var fu = stackalloc float[4];
+diff --git a/hpengine/SdlLog.cs b/hpengine/SdlLog.cs
+index 82ecdb5..2683251 100644
+--- a/hpengine/SdlLog.cs
++++ b/hpengine/SdlLog.cs
+@@ -20,7 +20,7 @@ namespace HPEngine
+         {
+             SDL_SetLogPriority((int)SDL_LogCategory.SDL_LOG_CATEGORY_GPU, SDL_LogPriority.SDL_LOG_PRIORITY_WARN);
+             SDL_SetLogOutputFunction(&Output, 0);
+-            AppDomain.CurrentDomain.ProcessExit += (_, _) => Summary();
++            if (!OperatingSystem.IsIOS()) AppDomain.CurrentDomain.ProcessExit += (_, _) => Summary();
+         }
+ 
+         [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
+diff --git a/hpengine/SdlRenderer.cs b/hpengine/SdlRenderer.cs
+index 1bacf37..e58d8ff 100644
+--- a/hpengine/SdlRenderer.cs
++++ b/hpengine/SdlRenderer.cs
+@@ -10,8 +10,50 @@ using static SDL.SDL3;
+ 
+ namespace HPEngine
+ {
+-    sealed unsafe partial class Renderer
++    sealed unsafe partial class Renderer : IDisposable
+     {
++        bool claimed;
++        public void Dispose()
++        {
++            if (_dev != null)
++            {
++                SDL_WaitForGPUIdle(_dev);
++                if (claimed)
++                {
++#if IOS
++                    Program.DetachHp3Controls(SDL_GetPointerProperty(SDL_GetWindowProperties(Window), "SDL.window.uikit.window", IntPtr.Zero));
++#endif
++                    SDL_ReleaseWindowFromGPUDevice(_dev, Window);
++                }
++                // The window can be recreated many times in one app session.
++                // HUD and material lookups can alias the same fallback texture.
++                var textures = new HashSet<nint>(_textures.Values);
++                textures.UnionWith(_hudTex.Values);
++                textures.UnionWith(_fogs);
++                foreach (var item in _hudProc.Values) textures.Add(item.tex);
++                foreach (var t in _viewRt) textures.Add((nint)t);
++                foreach (var t in new SDL_GPUTexture*[] { _atlas, _atlas2, _color, _depth, _white,
++                         _msColor, _msKeep, _msDepth, _hudWhite, _hudCircle, _gammaSrc })
++                    textures.Add((nint)t);
++                foreach (var t in textures) if (t != 0) SDL_ReleaseGPUTexture(_dev, (SDL_GPUTexture*)t);
++                foreach (var s in new SDL_GPUSampler*[] { _linear, _linearOriginal, _point,
++                         _lmSampler, _hudSampler, _hudLinear, _hudLinearClamp })
++                    if (s != null) SDL_ReleaseGPUSampler(_dev, s);
++                foreach (var b in new SDL_GPUBuffer*[] { _vb, _dvb, _dib, _wib, _hvb, _gammaVb })
++                    if (b != null) SDL_ReleaseGPUBuffer(_dev, b);
++                foreach (var b in new SDL_GPUTransferBuffer*[] { _download, _dynUp, _wibUp, _hudUp })
++                    if (b != null) SDL_ReleaseGPUTransferBuffer(_dev, b);
++                void ReleasePipelines(SDL_GPUGraphicsPipeline*[] pipes)
++                {
++                    if (pipes != null) foreach (var p in pipes)
++                        if (p != null) SDL_ReleaseGPUGraphicsPipeline(_dev, p);
++                }
++                ReleasePipelines(_pipe1); ReleasePipelines(_pipeMs); ReleasePipelines(_hudPipe);
++                SDL_DestroyGPUDevice(_dev);
++                _dev = null;
++            }
++            if (Window != null) { SDL_DestroyWindow(Window); Window = null; }
++        }
+         SDL_GPUDevice* _dev;
+         public SDL_Window* Window;
+         SDL_GPUTextureFormat _colorFmt;
+@@ -97,6 +139,7 @@ namespace HPEngine
+                 Window = SDL_CreateWindow(UELocalization.ViewportCaption(), w, h, flags);
+                 // Hidden until the startup mode is applied (HPEngineProgram shows it after OpenStartup): the first visible frame has the final size.
+                 if (Window == null || !SDL_ClaimWindowForGPUDevice(_dev, Window)) return false;
++                claimed = true;
+                 // Pacing is set by the window (HPEngineProgram.Window, --fps); present mode VSYNC on every platform: the
+                 // swapchain holding the window at each refresh is how the present rate is measured (PresentClock), and a
+                 // FIFO queue shows a frame drawn a little early or late on its refresh. MAILBOX (Linux/Windows until
+@@ -115,7 +158,7 @@ namespace HPEngine
+             for (Samples = Msaa; Samples > 1; Samples /= 2)
+                 if (SDL_GPUTextureSupportsSampleCount(_dev, _colorFmt, SampleCount(Samples))
+                     && SDL_GPUTextureSupportsSampleCount(_dev, SDL_GPUTextureFormat.SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SampleCount(Samples))) break;
+-            if (Msaa > 1) Console.WriteLine($"GPU: MSAA {Samples}x in Enhanced (requested {Msaa}: [HPEngine] Msaa, default 8)");
++            if (Msaa > 1) Console.WriteLine($"GPU: MSAA {Samples}x in Enhanced (requested {Msaa}: [HPEngine] Msaa)");
+             _pipe = _pipe1 = CreatePipelines(1);
+             if (Samples > 1) _pipeMs = CreatePipelines(Samples);
+             for (int i = 0; Samples > 1 && i < _pipeMs.Length; i++)
+@@ -327,6 +370,8 @@ namespace HPEngine
+                     ci.depth_stencil_state.enable_depth_write, !(blend.enable_color_write_mask && blend.color_write_mask == 0));
+                 if (pipe[pi] == null) Console.Error.WriteLine($"pipeline {pi} ({samples} samples): {SDL_GetError()}");
+             }
++            if (vs != null) SDL_ReleaseGPUShader(_dev, vs);
++            if (fs != null) SDL_ReleaseGPUShader(_dev, fs);
+             return pipe;
+         }
+ 
+diff --git a/hpengine/SdlSelfTest.cs b/hpengine/SdlSelfTest.cs
+index a7c121a..93166a8 100644
+--- a/hpengine/SdlSelfTest.cs
++++ b/hpengine/SdlSelfTest.cs
+@@ -445,6 +445,7 @@ namespace HPEngine
+                 png, dbg);
+             if (dbg is null) rc = Worst(rc, SceneGamma(r, rgba, png));
+             if (dbg is null) rc = Worst(rc, SceneHudSampling(r, png));
++            if (dbg is null) rc = Worst(rc, SceneResizedHud(r));
+             if (dbg is null) rc = Worst(rc, StrictLm(rgba));
+             return hud ? rc : Worst(rc, 1);
+         }
+@@ -490,6 +491,29 @@ namespace HPEngine
+             return bad == 0 ? 0 : 1;
+         }
+ 
++        // Simulate a fold between Core's HUD layout and drawable acquisition.
++        static int SceneResizedHud(Renderer r)
++        {
++            const string tex = "selftest.fold";
++            r.LoadSyntheticHud(tex, 1, 1, new byte[] { 255, 255, 255, 255 });
++            HPEngine.Hud.HudQuad Strip(int y, int end, float shade) =>
++                new(0, y, 1878, end, 0, 0, 1, 1, shade, shade, shade, 1,
++                    HPEngine.Hud.HudBlend.Opaque, false, tex, HPEngine.Hud.HudQuadSource.Tile, -1);
++            r.SetHud(new[] { Strip(0, 226, 0), Strip(226, 1080, 1), Strip(1080, 1306, 0) }, 1878, 1306);
++            r.RenderOffscreen(new Camera { Fov = 90f }, out byte[] rgba);
++            r.SetHud(Array.Empty<HPEngine.Hud.HudQuad>());
++            int bad = 0;
++            for (int y = 0; y < r.Height; ++y)
++                for (int x = 0; x < r.Width; ++x)
++                {
++                    double row = (y + 0.5) * 1306 / r.Height;
++                    int want = row < 226 || row >= 1080 ? 0 : 255;
++                    if (rgba[(y * r.Width + x) * 4] != want) ++bad;
++                }
++            Console.WriteLine($"selftest-gpu resized HUD: {bad} mismatched pixels");
++            return bad == 0 ? 0 : 1;
++        }
++
+         // ---- scene 1 again: HUD tile sampling ----
+         // Quads 32×16 px, U 0..1 over a 2×1 texture (texel 0 black, texel 1 white), Opaque (branch 0, white colour):
+         // S Smooth at x 0..32, P nearest at x 64..96. Column i samples u = (i + 0.5)/32: bilinear gives
+diff --git a/hpengine/ios/Info.plist b/hpengine/ios/Info.plist
+index 0c8fb7e..5a13ba1 100644
+--- a/hpengine/ios/Info.plist
++++ b/hpengine/ios/Info.plist
+@@ -2,12 +2,12 @@
+ <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+ <plist version="1.0">
+ <dict>
+-    <!-- The names the macOS package uses (hpengine/Packaging/make_app.sh): HP1, "Harry Potter (HPEngine)"; the home
+-         screen shows about twelve characters, so it is "Harry Potter" there. -->
+     <key>CFBundleName</key>
+-    <string>HP1</string>
++    <string>Wizardry</string>
+     <key>CFBundleDisplayName</key>
+-    <string>Harry Potter</string>
++    <string>Wizardry</string>
++    <key>UIApplicationSupportsIndirectInputEvents</key>
++    <true/>
+     <key>UIDeviceFamily</key>
+     <array>
+         <integer>1</integer>
+@@ -34,6 +34,7 @@
+     <dict/>
+     <key>UISupportedInterfaceOrientations</key>
+     <array>
++        <string>UIInterfaceOrientationPortrait</string>
+         <string>UIInterfaceOrientationLandscapeLeft</string>
+         <string>UIInterfaceOrientationLandscapeRight</string>
+     </array>
+@@ -42,7 +43,7 @@
+         <string>UIInterfaceOrientationLandscapeLeft</string>
+         <string>UIInterfaceOrientationLandscapeRight</string>
+     </array>
+-    <key>UIRequiresFullScreen</key>
++    <key>UIRequiresFullScreen~ipad</key>
+     <true/>
+     <key>UIFileSharingEnabled</key>
+     <true/>
+diff --git a/hpengine/ios/IosEntry.cs b/hpengine/ios/IosEntry.cs
+index 0d01ec2..d74a4fe 100644
+--- a/hpengine/ios/IosEntry.cs
++++ b/hpengine/ios/IosEntry.cs
+@@ -2,12 +2,156 @@
+ using System.Runtime.CompilerServices;
+ using System.Runtime.InteropServices;
+ using Foundation;
++using HP1.Core;
++using HP1.UEScript;
++using System.Text;
+ 
+ namespace HPEngine
+ {
+     static unsafe partial class Program
+     {
+         static string[] iosArgs;
++        static delegate* unmanaged[Cdecl]<nint, int> AttachSurface;
++        static delegate* unmanaged[Cdecl]<nint, void> DetachSurface;
++        static delegate* unmanaged[Cdecl]<int, int, void> UpdateControls;
++        static delegate* unmanaged[Cdecl]<int*, int*, void> ReadLook;
++        static delegate* unmanaged[Cdecl]<int*, int*, int*, int*, uint> ReadHp3;
++        static delegate* unmanaged[Cdecl]<float*, float*, void> HealthOrigin;
++        static bool NativeControls;
++        static nint collection;
++        static delegate* unmanaged[Cdecl]<int> Requested;
++        static delegate* unmanaged[Cdecl]<int, int*, byte*, int> Settings;
++        static delegate* unmanaged[Cdecl]<int, int, void> Refresh;
++        static delegate* unmanaged[Cdecl]<int, byte*, void> Message;
++        internal static CollectionTools Tools;
++        static string lastReadout;
++        internal static volatile bool AudioMuted;
++        internal static bool HideHud => Tools is { Playing: true } t && (t.Options & CollectionTools.HideHud) != 0;
++
++        static void ShowMessage(bool debug, string text)
++        {
++            fixed (byte* p = Encoding.UTF8.GetBytes(text + "\0")) Message(debug ? 1 : 0, p);
++        }
++
++        // Only called between tick jobs. A nested UIKit run loop keeps the
++        // settings interactive without advancing the game or its input queue.
++        internal static bool PollTools(out bool leave)
++        {
++            leave = false;
++            if (!NativeControls || Tools == null) return false;
++            if (Tools.Notice != null) { ShowMessage(false, Tools.Notice); Tools.Notice = null; }
++            int flags = Tools.Options;
++            if ((flags & CollectionTools.Debug) != 0 && lastReadout != Tools.Diagnostics)
++            {
++                lastReadout = Tools.Diagnostics;
++                ShowMessage(true, lastReadout);
++            }
++            int request = Requested();
++            if (request == 0) return false;
++            if (request == 1)
++            {
++                AudioMuted = true;
++                var hero = Tools.Hero;
++                flags |= (hero?.Slot ?? 0) << 16;
++                if (hero != null) flags |= (int)hero.Mode << 12;
++                fixed (byte* p = Encoding.UTF8.GetBytes(Tools.Report() + "\0"))
++                    Tools.Command = Settings(Tools.Volume, &flags, p);
++                if (hero?.Slot > 0)
++                {
++                    try { hero.Set((Difficulty)((flags >> 12) & 3)); }
++                    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
++                    { Tools.Notice = "Couldn’t save difficulty for this file."; }
++                }
++                flags &= 4095;
++                leave = Tools.Command == 1;
++            }
++            else flags ^= request;
++            AudioMuted = (flags & CollectionTools.Mute) != 0;
++            Tools.Options = flags;
++            lastReadout = null;
++            Refresh(flags, request == 1 ? 1 : 0);
++            return request == 1;
++        }
++
++        static void PlaceHealthBar(int width, int height)
++        {
++            float left, top;
++            HealthOrigin(&left, &top);
++            // The two HP1 bolt layers share a transparent border. Apply the
++            // same offset to both so the empty part stays aligned when hurt.
++            for (int i = 0; i < _hud2.Count; ++i)
++            {
++                var q = _hud2[i];
++                if (!string.Equals(q.Texture, "HPBase.Icons.HarryBarFull", StringComparison.OrdinalIgnoreCase) &&
++                    !string.Equals(q.Texture, "HPBase.Icons.HarryBarEmpty", StringComparison.OrdinalIgnoreCase)) continue;
++                float size = q.X1 - q.X0;
++                float dx = MathF.Max(0, MathF.Ceiling(left * width - size * 0.38f));
++                float dy = MathF.Max(0, MathF.Ceiling(top * height - size * 0.15f));
++                _hud2[i] = new(q.X0 + dx, q.Y0 + dy, q.X1 + dx, q.Y1 + dy,
++                    q.U0, q.V0, q.U1, q.V1, q.R, q.G, q.B, q.A, q.Blend, q.AlphaClip,
++                    q.Texture, q.Source, q.Command, q.Smooth, q.ActorId);
++            }
++        }
++
++        internal static bool AttachHp3Controls(nint window)
++        {
++            NativeControls = AttachSurface != null && window != 0 && AttachSurface(window) != 0;
++            if (NativeControls) UpdateControls(0, 0);
++            Console.WriteLine($"[iOS] HP3 controller attached: {NativeControls}");
++            return NativeControls;
++        }
++
++        internal static void Hp3Controls(bool playing) => UpdateControls(playing ? 1 : 0, 0);
++        internal static uint Hp3Input(int* w, int* h, int* x, int* y) => ReadHp3(w, h, x, y);
++
++        internal static void DetachHp3Controls(nint window)
++        {
++            if (!NativeControls) return;
++            DetachSurface(window);
++            NativeControls = false;
++        }
++
++        static int ChooseGame(out int hp2Slot)
++        {
++            hp2Slot = 1;
++            string path = Path.Combine(NSBundle.MainBundle.BundlePath, "Frameworks", "Collection.framework", "Collection");
++            if (!File.Exists(path)) return 1; // Standalone .NET build without the collection.
++            if (collection == 0) collection = NativeLibrary.Load(path);
++            nint library = collection;
++            Requested = (delegate* unmanaged[Cdecl]<int>)NativeLibrary.GetExport(library, "collection_requested");
++            Settings = (delegate* unmanaged[Cdecl]<int, int*, byte*, int>)NativeLibrary.GetExport(library, "collection_settings");
++            Refresh = (delegate* unmanaged[Cdecl]<int, int, void>)NativeLibrary.GetExport(library, "collection_refresh");
++            Message = (delegate* unmanaged[Cdecl]<int, byte*, void>)NativeLibrary.GetExport(library, "collection_message");
++            ReadHp3 = (delegate* unmanaged[Cdecl]<int*, int*, int*, int*, uint>)NativeLibrary.GetExport(library, "collection_read_hp3");
++            AttachSurface = (delegate* unmanaged[Cdecl]<nint, int>)NativeLibrary.GetExport(library, "collection_attach");
++            DetachSurface = (delegate* unmanaged[Cdecl]<nint, void>)NativeLibrary.GetExport(library, "collection_detach");
++            UpdateControls = (delegate* unmanaged[Cdecl]<int, int, void>)NativeLibrary.GetExport(library, "collection_update_controls");
++            ReadLook = (delegate* unmanaged[Cdecl]<int*, int*, void>)NativeLibrary.GetExport(library, "collection_take_look");
++            HealthOrigin = (delegate* unmanaged[Cdecl]<float*, float*, void>)NativeLibrary.GetExport(library, "collection_health_origin");
++            var choose = (delegate* unmanaged[Cdecl]<int*, delegate* unmanaged[Cdecl]<int, byte*, byte*, byte*, int>, int>)NativeLibrary.GetExport(library, "collection_choose");
++            int slot = 1;
++            int choice = iosArgs.Contains("--play-hp3") ? 3 : iosArgs.Contains("--play-hp2") ? 2 :
++                iosArgs.Contains("--map") ? 1 : choose(&slot, &ImportSource);
++            if (choice == 2 && slot is < 1 or > 6) throw new InvalidDataException("Invalid HP2 save slot");
++            hp2Slot = slot;
++            var prepare = (delegate* unmanaged[Cdecl]<int, void>)NativeLibrary.GetExport(library, "collection_prepare");
++            prepare(choice);
++            return choice;
++        }
++
++        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
++        static int ImportSource(int year, byte* parent, byte* path, byte* error)
++        {
++            try { return SourceGames.Perform(year, Marshal.PtrToStringUTF8((nint)parent), Marshal.PtrToStringUTF8((nint)path)); }
++            catch (Exception e)
++            {
++                var message = Encoding.UTF8.GetBytes(e.Message);
++                int count = Math.Min(message.Length, 1023);
++                message.AsSpan(0, count).CopyTo(new Span<byte>(error, count));
++                error[count] = 0;
++                return 64;
++            }
++        }
+ 
+         static int RunIos(string[] args)
+         {
+@@ -17,10 +161,11 @@ namespace HPEngine
+                 (name, _, _) => name == "SDL3" ? sdl : 0);
+             // The .NET iOS host passes Main no arguments; the launch arguments (Xcode scheme, devicectl) are in NSProcessInfo.
+             iosArgs = args.Length > 0 ? args : NSProcessInfo.ProcessInfo.Arguments.Skip(1).ToArray();
+-            // Landscape only, as Info.plist. Without it SDL (3.4.16 UIKit_ComputeViewFrame) judges the orientation by
+-            // statusBarOrientation, which a scene-based app does not report, and swapped the landscape window to portrait
+-            // (1640x2360 drawn into a 2360x1640 screen: shifted, black bars, edges cut off).
+-            SDL.SDL3.SDL_SetHint("SDL_ORIENTATIONS", "LandscapeLeft LandscapeRight");
++            // Not original: phones can use the lower half as a controller in portrait.
++            // The iPad orientation mask in Info.plist remains landscape only.
++            SDL.SDL3.SDL_SetHint("SDL_ORIENTATIONS", "LandscapeLeft LandscapeRight Portrait");
++            SDL.SDL3.SDL_SetHint("SDL_ENABLE_SCREEN_KEYBOARD", "0");
++            SDL.SDL3.SDL_SetHint("SDL_IOS_HIDE_HOME_INDICATOR", "2");
+             // Touches are the on-screen controls (Input/TouchControls.cs), not also a mouse: SDL's emulated mouse would turn
+             // and click as well.
+             SDL.SDL3.SDL_SetHint("SDL_TOUCH_MOUSE_EVENTS", "0");
+@@ -39,24 +184,104 @@ namespace HPEngine
+                 Console.WriteLine($"[iOS] launch arguments: {(iosArgs.Length == 0 ? "none" : string.Join(' ', iosArgs))}");
+                 if (iosArgs.Contains("--root") || iosArgs.Contains("--selftest-gpu")) return Run(iosArgs);
+ 
+-                // HP1 only: HP2's start-up belongs to the launcher's HP2 front end, which this target does not include yet.
+-                string hp1 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "game");
+-                if (Packaging.InstallRoot.Missing(hp1) is null)
+-                    return Run(["--root", hp1, .. iosArgs]);
+-
+-                const string message = "Copy your installed PC Harry Potter 1 folder into On My iPhone or On My iPad → HPEngine in Files "
+-                    + "(or with Finder over USB), named game. It must contain System and Maps. Reopen HPEngine when the copy finishes.";
+-                Console.Error.WriteLine(message);
+-                FatalBox(message);
+-                return Packaging.InstallRoot.ExitCode;
++                while (true)
++                {
++                    // SDL_main stays on the same UIKit stack across every
++                    // selection. Drain deferred UIKit objects before the next.
++                    using var sessionPool = new NSAutoreleasePool();
++                    int choice = ChooseGame(out int slot);
++                    if (choice is < 1 or > 3) return 0;
++                    if (collection == 0) return RunSelection(choice, slot);
++                    RunSession(choice, slot);
++                    iosArgs = [];
++                    GC.Collect();
++                    GC.WaitForPendingFinalizers();
++                    GC.Collect();
++                }
+             }
+             catch (Exception error)
+             {
+                 // Managed exceptions cannot cross the native SDL_main callback.
+                 Console.Error.WriteLine(error);
++                FatalBox(error.Message);
+                 return 1;
+             }
+         }
++
++        static StreamWriter sessionLog;
++        static void RunSession(int choice, int slot)
++        {
++            var output = Console.Out;
++            var error = Console.Error;
++            var trace = (UETrace.Info, UETrace.Warn, UETrace.Error, UETrace.Playthrough);
++            try { RunSelection(choice, slot); }
++            catch (Exception ex)
++            {
++                Console.Error.WriteLine(ex);
++                FatalBox(ex.Message);
++            }
++            finally
++            {
++                // SDL_RunApp owns UIKit for the process. Release only this
++                // session's subsystems, keeping the scene and iOS hints alive.
++                SDL.SDL3.SDL_QuitSubSystem(SDL.SDL3.SDL_WasInit(0));
++                NativeControls = AudioMuted = false;
++                Tools = null; lastReadout = null;
++                Environment.SetEnvironmentVariable("POTTER_HP3_CLASSIC", null);
++                HPEngine.Input.TouchControls.EndSession();
++                Hp3.Hp3Game.EndSession();
++                Host = null; Cur = null; Metrics = null; Src = null; Fog = null;
++                Movers = null; Anim = null; Hud = null; Proc = null; IceDefs = null;
++                WindowViewport = null;
++                _dyn.Clear(); _built.Clear(); _spritePool.Clear(); _hud2.Clear();
++                _coronaQuads.Clear(); _detailRejected.Clear(); TickLifeSpans.Clear();
++                TickTextureFrames = new Dictionary<string, string>();
++                TickPrecacheBits = new Dictionary<string, int>();
++                _loggedControl = lastMenuShown = false;
++                lastMenuRegion = RenderFrame = SceneLoads = 0;
++                LastRealDt = 1f / 60f; _displayHz = -1; QuitAfter = 0;
++                UEGapJournal.Current = null;
++                (UETrace.Info, UETrace.Warn, UETrace.Error, UETrace.Playthrough) = trace;
++                UELevelRuntime.EndSession();
++                QueuedWriter.Drain();
++                Console.SetOut(output); Console.SetError(error);
++                sessionLog?.Dispose(); sessionLog = null;
++            }
++        }
++
++        static int RunSelection(int choice, int slot)
++        {
++            string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
++            if (choice == 2)
++            {
++                string bundle = NSBundle.MainBundle.BundlePath;
++                string saves = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "HP2Data", "Save");
++                var checkpoint = new FileInfo(Path.Combine(saves, $"Slot{slot}", "save0.hp1sav"));
++                string command = checkpoint.Exists && checkpoint.Length > 0 ? "-LOADGAME=0" : "PrivetDr.unr";
++                HP1.Core.UEClassRegistry.LoadBundledSpriteKeys(Path.Combine(bundle, "HP2.spritekeys"));
++                return Run(["--root", Path.Combine(documents, "game2"), "--hp2-savedir", saves,
++                    "--hp2-cmdline", $"{command} -SAVESLOT={slot}", .. iosArgs.Where(a => a != "--play-hp2")]);
++            }
++            if (choice == 3)
++            {
++                string bundle = NSBundle.MainBundle.BundlePath;
++                string data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "HP3Data");
++                string model = Path.Combine(data, "Mods", "ClassicHarry.bin");
++                bool classic = iosArgs.Contains("--classic-harry") || NSUserDefaults.StandardUserDefaults.BoolForKey("ClassicHarryHP3");
++                if (classic && Directory.Exists(Path.Combine(documents, "game2")))
++                    try { PrepareOutfit.Ensure(Path.Combine(documents, "game2"), Path.Combine(documents, "game3"), model); }
++                    catch (Exception e) { Console.Error.WriteLine($"Classic model unavailable: {e.Message}"); }
++                if (classic && File.Exists(model)) Environment.SetEnvironmentVariable("POTTER_HP3_CLASSIC", model);
++                string[] gameArgs = iosArgs.Where(a => a != "--play-hp3" && a != "--classic-harry").ToArray();
++                if (gameArgs.Contains("--hp3-ticks") || gameArgs.Contains("--hp3-benchmark"))
++                    data = Directory.CreateTempSubdirectory("hp3-check-").FullName;
++                return Run(["--root", Path.Combine(documents, "game3"), "--hp3-data", data, .. gameArgs]);
++            }
++            if (choice != 1) return 0;
++            string hp1 = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "game");
++            HP1.Core.UEClassRegistry.LoadBundledSpriteKeys(Path.Combine(NSBundle.MainBundle.BundlePath, "HP1.spritekeys"));
++            return Run(["--root", hp1, .. iosArgs]);
++        }
+     }
+ }
+ #endif
+diff --git a/hpengine/ios/build-simulator.sh b/hpengine/ios/build-simulator.sh
+index 0ee791d..2bc1887 100755
+--- a/hpengine/ios/build-simulator.sh
++++ b/hpengine/ios/build-simulator.sh
+@@ -51,9 +51,15 @@ fi
+ 
+ out="$build_dir/app"
+ [ "$rid" = iossimulator-arm64 ] || out="$build_dir/app-$rid"
++set --
++# .NET 11's managed registrar emits bindings introduced in iOS 27.2.
++# The static registrar and framework trimming avoid those unused APIs on 27.1.
++if [ "$(xcodebuild -version | head -1)" = "Xcode 27.1" ]; then
++    set -- -p:ValidateXcodeVersion=false -p:TrimMode=partial -p:Registrar=static
++fi
+ "$dotnet" build "$repo/hpengine/HPEngine.csproj" -c Release -r "$rid" \
+     -p:BuildForIos=true -p:SdlIosFramework="$framework" -p:EnableCodeSigning=false \
+-    -o "$out"
++    -o "$out" "$@"
+ built_app="$out/HPEngine.app"
+ test -f "$built_app/Info.plist"
+ if [ -n "${HPENGINE_BUILD_ONLY:-}" ]; then
+diff --git a/hpengine/ios/xcode-build-phase.sh b/hpengine/ios/xcode-build-phase.sh
+index 9b3252c..38d44d2 100755
+--- a/hpengine/ios/xcode-build-phase.sh
++++ b/hpengine/ios/xcode-build-phase.sh
+@@ -21,21 +21,21 @@ app="$TARGET_BUILD_DIR/$WRAPPER_NAME"
+ mkdir -p "$app"
+ rsync -a --delete --exclude=/embedded.mobileprovision --exclude=/Info.plist \
+     "$built_dir/HPEngine.app/" "$app/"
++sh "$SRCROOT/../Mobile/framework.sh" "$app/Frameworks"
++cp "$SRCROOT"/../Library/CollectionLogo.png "$SRCROOT"/../Library/Covers/HP*.png "$app/"
++cp "$SRCROOT"/../Library/HP*.spritekeys "$app/"
+ xattr -cr "$app"
+ # The .NET Info.plist becomes the target's INFOPLIST_FILE; Xcode processes it into the bundle.
+ mkdir -p "$DERIVED_FILE_DIR"
+ cp "$built_dir/HPEngine.app/Info.plist" "$DERIVED_FILE_DIR/Info.plist"
+ /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $PRODUCT_BUNDLE_IDENTIFIER" "$DERIVED_FILE_DIR/Info.plist"
+ 
+-# App icon: the launcher's original artwork (launcher/icon.swift --ios; no game file is used), drawn again only when
+-# icon.swift changes, compiled by actool into the bundle (Assets.car and the PNGs it writes; the sync above removes them, so
+-# every build compiles them), its icon keys merged into the Info.plist Xcode processes.
++# Compile the shared card icon for this destination.
+ icons="$DERIVED_FILE_DIR/AppIcon.xcassets"
+ icon_png="$icons/AppIcon.appiconset/icon_1024.png"
+-if [ ! -f "$icon_png" ] || [ "$SRCROOT/launcher/icon.swift" -nt "$icon_png" ]; then
++if [ ! -f "$icon_png" ] || [ "$SRCROOT/../Library/Icon/AppIcon.png" -nt "$icon_png" ]; then
+     mkdir -p "$icons/AppIcon.appiconset"
+-    env -i HOME="$HOME" PATH="/usr/bin:/bin:/usr/sbin:/sbin" TMPDIR="${TMPDIR:-/tmp}" DEVELOPER_DIR="$DEVELOPER_DIR" \
+-        xcrun swift "$SRCROOT/launcher/icon.swift" --ios "$icon_png"
++    cp "$SRCROOT/../Library/Icon/AppIcon.png" "$icon_png"
+     printf '%s\n' '{ "images": [ { "idiom": "universal", "platform": "ios", "size": "1024x1024", "filename": "icon_1024.png" } ],' \
+         '  "info": { "author": "xcode", "version": 1 } }' > "$icons/AppIcon.appiconset/Contents.json"
+     printf '%s\n' '{ "info": { "author": "xcode", "version": 1 } }' > "$icons/Contents.json"

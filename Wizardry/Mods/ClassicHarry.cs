@@ -1,0 +1,124 @@
+// Not original. Optional, visual-only replacement for the regular HP3 school uniform.
+// The original instance still owns the pose, attachments, bounds and all gameplay.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Runtime.CompilerServices;
+using HP1.UEScript;
+using HP1.UEScript.Render;
+
+namespace HP1.Core;
+
+internal sealed class ClassicHarry
+{
+    internal readonly FSkelLodModel Lod;
+    internal readonly UEMaterialNode[] Materials;
+    static readonly ConditionalWeakTable<UEMaterialNode, UE2TextureImage> Images = new();
+    internal static UE2TextureImage Image(object node) =>
+        node is UEMaterialNode mat && Images.TryGetValue(mat, out var image) ? image : null;
+
+    internal static ClassicHarry TryLoad(string package, string name, UE2SkeletalMesh mesh)
+    {
+        if (!name.Equals("Harry", StringComparison.OrdinalIgnoreCase) ||
+            !(package.Equals("HPCharacters_32", StringComparison.OrdinalIgnoreCase) ||
+              package.Equals("HPCharacters_16", StringComparison.OrdinalIgnoreCase))) return null;
+        string path = Environment.GetEnvironmentVariable("POTTER_HP3_CLASSIC");
+        if (string.IsNullOrEmpty(path)) return null;
+        try
+        {
+            using var reader = new BinaryReader(File.OpenRead(path));
+            var skin = new ClassicHarry(reader, mesh);
+            Console.WriteLine($"[Classic] HP2 model attached to {package}.{name}");
+            return skin;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            Console.Error.WriteLine($"[Classic] Using HP3 model. {e.Message}");
+            return null;
+        }
+    }
+
+    ClassicHarry(BinaryReader r, UE2SkeletalMesh mesh)
+    {
+        static void Check(bool valid)
+        {
+            if (!valid) throw new InvalidDataException("Incompatible HP2 outfit or HP3 skeleton");
+        }
+        Check(r.ReadString() == "HP2Harry/1" && r.ReadInt32() == mesh.Bones1E0.Length);
+        foreach (var bone in mesh.Bones1E0)
+            Check(r.ReadString().Equals(bone.Name00.Value, StringComparison.OrdinalIgnoreCase));
+        int count = r.ReadInt32();
+        Check(count > 0 && count <= ushort.MaxValue);
+        var points = new FSkelLodItem0C[count];
+        var words = new List<uint>();
+        for (int i = 0; i < count; i++)
+        {
+            points[i] = new FSkelLodItem0C
+            {
+                Float00 = r.ReadSingle(),
+                Float04 = r.ReadSingle(),
+                Float08 = r.ReadSingle(),
+                Dword0C = r.ReadUInt32()
+            };
+            int influences = r.ReadByte();
+            Check(influences is >= 1 and <= 8);
+            for (int j = 0; j < influences; j++)
+            {
+                int bone = r.ReadUInt16(), weight = r.ReadUInt16();
+                Check(bone < mesh.Bones1E0.Length && bone * 6 < 4096);
+                uint header = j == 0 ? (uint)(influences - 1) << 28 : 0;
+                words.Add(header | ((uint)weight << 12) | (uint)(bone * 6));
+            }
+            words.Add(BitConverter.SingleToUInt32Bits(r.ReadByte() / 256f));
+            words.Add(BitConverter.SingleToUInt32Bits(r.ReadByte() / 256f));
+        }
+        words.Add(uint.MaxValue);
+        int sections = r.ReadInt32();
+        Check(sections == 4);
+        var parts = new FSkelLodSection[sections];
+        Materials = new UEMaterialNode[sections];
+        var indices = new List<ushort>();
+        for (int i = 0; i < sections; i++)
+        {
+            int size = r.ReadInt32();
+            Check(size > 0 && size % 3 == 0 && size / 3 <= ushort.MaxValue);
+            for (int j = 0; j < size; j++)
+            {
+                ushort index = r.ReadUInt16();
+                Check(index < count);
+                indices.Add(index);
+            }
+            parts[i] = new FSkelLodSection { Word00 = (ushort)i, Word06 = (ushort)(count - 1), Word12 = (ushort)(size / 3) };
+            bool mask = r.ReadBoolean();
+            int w = r.ReadInt32(), h = r.ReadInt32();
+            Check(w is > 0 and <= 1024 && h is > 0 and <= 1024);
+            var pixels = r.ReadBytes(w * h * 4);
+            Check(pixels.Length == w * h * 4);
+            var node = Materials[i] = new UEMaterialNode
+            {
+                Id = $"HP2.skHarryTex{i}",
+                Classes = new[] { "Texture", "BitmapMaterial", "RenderedMaterial", "Material" }
+            };
+            node.V["Format"] = UE2TextureData.TEXF_RGBA8;
+            node.V["USize"] = (uint)w; node.V["VSize"] = (uint)h;
+            node.V["UBits"] = (uint)int.Log2(w); node.V["VBits"] = (uint)int.Log2(h);
+            node.V["bMasked"] = mask ? 1u : 0u;
+            Images.Add(node, new UE2TextureImage
+            {
+                Width = w,
+                Height = h,
+                D3DFormat = UE2TextureData.D3DFMT_A8R8G8B8,
+                Mips = new[] { pixels }
+            });
+        }
+        Check(r.BaseStream.Position == r.BaseStream.Length);
+        Lod = new FSkelLodModel
+        {
+            Int18 = count,
+            Items0C = points,
+            Dwords00 = words.ToArray(),
+            Sections1C = parts,
+            IndexBuffer34 = new FRawIndexBuffer { Indices = indices.ToArray() }
+        };
+    }
+}

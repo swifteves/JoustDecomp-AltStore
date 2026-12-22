@@ -1,0 +1,16 @@
+/build/
+/hpengine/
+/game/
+/*.app/
+/*.ipa
+/*.zip
+/*.7z
+/.DS_Store
+
+/game3/
+/HP3Data/
+
+/game2/
+/HP2Data/
+/Mobile/Tests/**/bin/
+/Mobile/Tests/**/obj/

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../hpengine/HP1.Core/HP1.Core.csproj" />
+    <Reference Include="Eliot.UELib" HintPath="../../../hpengine/HP1.Core/ThirdParty/Eliot.UELib.dll" />
+  </ItemGroup>
+</Project>

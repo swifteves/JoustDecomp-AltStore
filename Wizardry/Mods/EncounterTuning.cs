@@ -1,0 +1,138 @@
+using System;
+using System.Collections.Generic;
+
+namespace HP1.UEScript;
+
+// Only reads of named tuning fields on the named retail classes. Never scale
+// elapsed time, live health, quest counters, trigger counts or spawn limits.
+// Script identifiers are case insensitive. Some differ between PC packages.
+public sealed partial class HeroMode
+{
+    readonly record struct Factors(float Hero, float Auror);
+    static readonly Factors Faster = new(1.08f, 1.16f);
+    static readonly Factors Sooner = new(0.92f, 0.84f);
+    static readonly Factors ShorterWindow = new(0.95f, 0.90f);
+    static readonly Factors Keener = new(1.1f, 1.18f);
+    static readonly Factors Tougher = new(0.90f, 0.80f);
+
+    // Look up the property first. Most VM reads never need a class lookup.
+    sealed class Rules : Dictionary<string, Dictionary<string, Factors>>
+    {
+        public Rules() : base(StringComparer.OrdinalIgnoreCase) { }
+        public void Add(string actors, string fields, Factors scale)
+        {
+            foreach (string field in fields.Split(' '))
+            {
+                if (!TryGetValue(field, out var map)) this[field] = map = new(StringComparer.OrdinalIgnoreCase);
+                foreach (string actor in actors.Split(' ')) map.Add(actor, scale);
+            }
+        }
+    }
+
+    static readonly Rules[] Encounters =
+    {
+        new(),
+        new()
+        {
+            { "Tut1Gnome tut1gnomegeneric", "GroundSpeed", Faster },
+            { "Snail", "fStunTime", ShorterWindow },
+            { "FireCrab", "fAttackRange", Keener },
+            { "FireSeedPlant", "EruptionRange", Sooner },
+            { "VenomousTent1 VenomousTent2", "StunTime StunTimeMax", ShorterWindow },
+            { "VenomousTent2", "fAttackRadiusFromMouth", Keener },
+            { "QuidPlayer", "AirSpeed", Faster },
+            { "Bludger", "fLaunchSpeed", Faster },
+            { "BroomDraco", "fBludgerLaunchTimeMin fBludgerLaunchTimeMax", Sooner },
+            { "BossTrollChase", "fSwingClubAnimRate", Faster },
+            { "BathroomTroll", "ThrowRate", Faster },
+            { "SneakFilch SneakNorris", "fOnStoneDistance fOnWoodDistance fOnCarpetDistance", Keener },
+            // Keep the flute and overlapping sleep windows exactly as authored.
+            { "Fluffy", "fAttackTimerStart", Sooner },
+            { "DevilsSnare DevilsSnareNew", "fOverAllSnareSpeed", Faster },
+            // Leave Quirrell’s column count and health transitions alone.
+            { "BossQuirrel", "PauseBetweenFiring", Sooner },
+            { "spellVoldemortTracking", "Speed", Faster },
+        },
+        new()
+        {
+            { "Bludger", "fLaunchSpeed", Faster },
+            { "Seeker Chaser BEATER Keeper QuidditchPlayer", "fKickIntervalMin fKickIntervalMax", Sooner },
+            { "SleepingGoyle", "WakeUpDistance", new(1.03f, 1.06f) },
+            { "SnakeHead", "SpeedScalar", Faster },
+            { "GNOME Imp CornishPixie Tentacula Spider SpiderSmall SpiderLarge SpiderAttendent", "SightRadius", Keener },
+            { "firecrab firecrabSmall firecrabLarge firecrabSmallNoFallCheck firecrabSmallNoStrafe", "TimeUntilNextFireDefault", Sooner },
+            { "firecrabSmall firecrabLarge firecrabSmallNoFallCheck firecrabSmallNoStrafe", "timeBetweenShots", Sooner },
+            { "TentaculaLimb", "MinIdleTime MaxIdleTime", Sooner },
+            { "Imp", "attackDistance", Faster },
+            { "Spider SpiderSmall SpiderLarge SpiderAttendent", "NormalSpeed attackSpeed", Faster },
+            { "SpiderLarge SpiderAttendent", "timeStunnedWhenHit", ShorterWindow },
+            { "CornishPixie", "timeStunned", Sooner },
+            { "Bowtruckle", "ThrowDelay", Sooner },
+            { "Horklumps", "cloudRadius", Faster },
+            { "orangesnail orangesnailsp1", "fGroundspeedNormal fGroundspeedEcto fGroundspeedRam fGroundspeedEctoRam", Faster },
+            { "SpikyPlant", "SpikeSpeed", Faster },
+            { "WillowRoot", "fGetAngryDistance", Keener },
+            { "BossRailMove", "GroundSpeed", Faster },
+            { "Peeves", "HitDamage", Tougher },
+            // Keep the web anchors, health phase boundaries and final blow intact.
+            { "Aragog", "damageVulnerable", Tougher },
+            { "Aragog", "timeBetweenAttacks", Sooner },
+            { "Basilisk", "b1_TimeBetweenAttackStart b1_TimeBetweenAttackEnd", Sooner },
+            { "Basilisk", "BeamChaseSpeed SpellStartSpeed", Faster },
+            { "Basilisk2", "IdleTimerStart", Sooner },
+        },
+        new()
+        {
+            { "Gnome", "SightRadius", Keener },
+            { "Imp", "fThrowRate fCrackerInaccuracy", Sooner },
+            { "Bundimun", "fChaseSpeed fChaseRadius", Faster },
+            { "firecrab", "TimeBetweenAttacks TimeBetweenShots", Sooner },
+            { "CharmedSkeleton", "fDetectDistance", Keener },
+            { "CharmedSkeleton Salamander Werewolf Aragog Horklumps", "TimeBetweenAttacks", Sooner },
+            { "Salamander", "fAvgTimeBetweenPatrols", Sooner },
+            { "SalamanderBase", "fTimeBeforeRespawnMander", Sooner },
+            { "Poxie FlyingBook Dixie", "fRockThrowAnimRate", Faster },
+            { "Peeves", "ProjectileInaccuracy", Sooner },
+            { "Peeves", "StunnedTime", ShorterWindow },
+            // Faster replacement pages, same maximum and companion behaviour.
+            { "MonsterBook", "TimeBetweenPageSpawnsStart TimeBetweenPageSpawnsEnd", Sooner },
+            { "MonsterBook", "Page_AirSpeed_Start Page_AirSpeed_End Page_GroundSpeed_Start Page_GroundSpeed_End", Faster },
+            { "DementorEncounter", "SecondsPerDamage", ShorterWindow },
+            { "DementorBoss", "RadialMovementSpeed ChanceOfShootAfterMove", Faster },
+        }
+    };
+
+    object CombatValue(UEObject actor, string key, object value)
+    {
+        if (value is not (float or int) || !Encounters[year].TryGetValue(key, out var map) ||
+            actor.Class == null || !map.TryGetValue(actor.Class.Name.ToString(), out var scale)) return value;
+        // The opponent is Team 1. Keep friendly and exhibition players unchanged.
+        if (year == 2 && key.StartsWith("fKickInterval", StringComparison.OrdinalIgnoreCase)
+            && UEValue.ToInt(actor.GetProp("Team")) != 1) return value;
+        float multiplier = Auror ? scale.Auror : scale.Hero;
+        if (value is float f && f > 0 && float.IsFinite(f)) return f * multiplier;
+        if (value is int i && i > 0 && i < 1000000)
+            return Math.Max(1, (int)MathF.Round(i * multiplier, MidpointRounding.AwayFromZero));
+        return value;
+    }
+
+    // Some encounters use literal Sleep calls instead of tuning fields.
+    // Only shorten combat waits. Leave frame polling, dialogue and death alone.
+    internal float CombatWait(UEObject actor, float seconds)
+    {
+        if (!Enabled || actor?.Class == null || seconds < 0.2f || seconds > 6f) return seconds;
+        bool adjust = (year, actor.Class.Name.ToString(), actor.CurrentStateName) switch
+        {
+            (1, "tut1Peeves" or "hub4Peeves" or "h2barron", "Taunt" or "attackCamera") => true,
+            (1, "tut3Peeves", "orbit" or "attackCamera") => true,
+            (1, "BloodyBaron", "Idle") => true,
+            (1, "SpikyBush", "ReadyAndWaiting") => true,
+            (1 or 2, "Doxie1", "PreMovePrep" or "KnockBack") => true,
+            (1, "BossQuirrelFlip", "stateShootHarry" or "statePause") => true,
+            (2, "Peeves", "stateAnnoyHarry" or "stateTormentHarry" or "stateHitHarryLots") => true,
+            (2, "GNOME", "stateGettingUp") or (3, "GnomeController", "stateGettingUp") => true,
+            _ => false
+        };
+        return adjust ? seconds - Math.Min(0.4f, seconds * (Auror ? 0.14f : 0.07f)) : seconds;
+    }
+}

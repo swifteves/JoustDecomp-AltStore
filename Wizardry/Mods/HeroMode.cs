@@ -1,0 +1,149 @@
+using System;
+using System.IO;
+using HP1.Core;
+
+namespace HP1.UEScript;
+
+// The numeric values also occupy bits 12–13 of the iOS settings snapshot.
+public enum Difficulty { Normal = 0, Hero = 1, Auror = 2 }
+
+// Save selection is owned by three different front ends. Keep difficulty
+// outside retail serialization so it also applies to existing checkpoints.
+public sealed partial class HeroMode
+{
+    public int Slot { get; private set; }
+    public Difficulty Mode { get; private set; }
+    public bool Enabled => Mode != Difficulty.Normal;
+    bool Auror => Mode == Difficulty.Auror;
+    float Healing => Auror ? 0.6f : 0.8f;
+    string flag;
+    int year;
+
+    internal void Select(UEGameEngine game)
+    {
+        if (UEGameProfile.Current.Game == UEEdition.Game.HP2)
+        {
+            int slot = game.Natives.SaveSlot ?? 0;
+            if (Slot != slot) Bind(2, slot, Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(game.Natives.GameSaveDir)));
+            return;
+        }
+        var book = game.Runtime.ViewportConsole?.GetProp("menuBook") as UEObject;
+        var picker = book?.GetProp("SlotPage") as UEObject;
+        int selected = picker == null ? 0 : UEValue.ToInt(picker.GetProp("nSelectedSlot")) + 1;
+        if (Slot != selected) Bind(1, selected, game.Natives.GameSaveDir);
+    }
+
+    internal void Select(UEHp3Map map)
+    {
+        var gui = map.Viewport.GetProp("GUIController") as UEObject;
+        int selected = gui == null || map.Name.Equals("HP_Preamble", StringComparison.OrdinalIgnoreCase)
+            ? 0 : UEValue.ToInt(gui.GetProp("CurUserID")) + 1;
+        if (Slot != selected) Bind(3, selected, map.Level.SaveDir);
+    }
+
+    void Bind(int volume, int slot, string directory)
+    {
+        year = volume;
+        Slot = slot is >= 1 and <= 6 && !string.IsNullOrEmpty(directory) ? slot : 0;
+        flag = Slot == 0 ? null : Path.Combine(directory, $"Hero-{Slot}.on");
+        // Empty markers from the original Hero release remain Hero.
+        Mode = Difficulty.Normal;
+        if (flag == null) return;
+        try
+        {
+            var file = new FileInfo(flag);
+            if (file.Exists)
+                Mode = file.Length == 5 && File.ReadAllText(flag) == "auror" ? Difficulty.Auror : Difficulty.Hero;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"Couldn’t read difficulty for file {Slot}: {e.Message}");
+        }
+    }
+
+    public void Set(Difficulty mode)
+    {
+        if (mode == Mode || flag == null) return;
+        if (mode is < Difficulty.Normal or > Difficulty.Auror) throw new ArgumentOutOfRangeException(nameof(mode));
+        if (mode == Difficulty.Normal) File.Delete(flag);
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(flag));
+            string temp = flag + ".tmp";
+            try
+            {
+                File.WriteAllText(temp, mode == Difficulty.Auror ? "auror" : "");
+                File.Move(temp, flag, overwrite: true);
+            }
+            finally { File.Delete(temp); }
+        }
+        Mode = mode;
+    }
+
+    // Adjust only script reads of the original tuning. Never write scaled
+    // ranges, health thresholds, or healing amounts into actors or saves.
+    internal object Read(UEObject actor, string key, object value)
+    {
+        if (!Enabled || actor == null || value == null) return value;
+        switch (key)
+        {
+            case "iNumHitsToBeat" when year == 1:
+                if (actor.Class?.Name.ToString() == "BossRailMove" && value is int hits && hits == 3)
+                    return Auror ? 5 : 4;
+                break;
+            case "nPickupIncrement" when year == 2:
+                if (actor.Class?.Name.ToString() == "ChocolateFrog" && value is int heal && heal > 1)
+                    return (int)Math.Round(heal * Healing);
+                break;
+            case "HealthToAddToCompanions" when year == 3:
+                if (actor.Class?.Name.ToString() == "ChocolateFrog" && value is float amount && amount > 0)
+                    return amount * Healing;
+                break;
+        }
+        return CombatValue(actor, key, value);
+    }
+
+    internal static object Hit(UEInterpreter vm, UEObject self, object[] args, Func<object> original)
+    {
+        // Only the final HP1 baseHarry function, HP2 harry, or HP3 hero.
+        // Tiny recurring ticks and lethal/scripted hits keep their values.
+        if (!vm.Hero.Enabled || args.Length == 0 || args[0] is not int damage || damage is < 4 or >= 100)
+            return original();
+        if (vm.Hero.year == 3 && !UEInterpreter.ToBool(self.GetProp("bIsMainPlayer"))) return original();
+        if (args.Length >= 5 && args[4]?.ToString()?.ToLowerInvariant() is "pit" or "zonepain" or "crushed" or "rolledover" or "falling")
+            return original();
+        // Keep heavy strikes at Hero strength if the extra Auror damage
+        // would take a previously survivable hit to 100.
+        int extra = vm.Hero.Auror && damage < 90
+            ? Math.Min(10, (damage + 1) / 2)
+            : Math.Min(5, (damage + 2) / 4);
+        if (vm.Hero.year == 2 && UEValue.ToInt(self.GetProp("Difficulty")) >= 2) extra /= 2;
+        args[0] = Math.Min(99, damage + extra);
+        try { return original(); }
+        finally { args[0] = damage; }
+    }
+
+    internal static object Frog(UEInterpreter vm, UEObject self, object[] args, Func<object> original)
+    {
+        // HP1 ChocolateFrog.PickingUp calls baseHarry.AddHealth(10).
+        if (!vm.Hero.Enabled || args.Length == 0 || args[0] is not 10) return original();
+        args[0] = vm.Hero.Auror ? 6 : 8;
+        try { return original(); }
+        finally { args[0] = 10; }
+    }
+
+    internal static object Duel(UEInterpreter vm, UEObject self, object[] args, Func<object> original)
+    {
+        object delta = original();
+        // The duellist computes both sides' damage. Only reduce damage to
+        // the opponent, keeping weak hits and misses intact.
+        if (vm.Hero.Enabled && delta is int loss && loss >= 5 && args.Length > 0 && !UEInterpreter.ToBool(args[0]))
+            return loss - Math.Max(1, (int)Math.Round(loss * (vm.Hero.Auror ? 0.25 : 0.15)));
+        return delta;
+    }
+}
+
+public partial class UEInterpreter
+{
+    public readonly HeroMode Hero = new();
+}
